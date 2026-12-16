@@ -24,7 +24,8 @@ the screen goes to a screenshot agent that looks, acts and checks.
 It's an open alternative to voice computer-use agents like OpenAI's Skydive, and isn't
 affiliated with OpenAI. Linux first (GNOME on Wayland), Windows as a preview, macOS later.
 
-**Status: early (v0.1).** Every design choice is backed by a measurement in
+**Website: [priyanshusaini105.github.io/Paraglide](https://priyanshusaini105.github.io/Paraglide/)** ·
+**Status: public beta (v0.1).** Every design choice is backed by a measurement in
 [bench/RESULTS.md](bench/RESULTS.md).
 
 ## Download
@@ -134,6 +135,7 @@ src/            the app
 bench/          benchmark data and results (RESULTS.md)
 scripts/        recording and dataset helpers
 assets/         logo and screenshots
+site/           the website (GitHub Pages)
 ```
 
 Not in git: `models/` (Whisper weights), `data/` (benchmark screenshots), `out/`, `.env`.

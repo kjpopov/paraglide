@@ -1,0 +1,397 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Paraglide: say it, your computer does it (beta)</title>
+<meta name="description" content="An open-source voice agent for the desktop, in Rust. Talk at full speed: it understands while you speak and acts about a second after you stop. Free, local speech-to-text, Linux and Windows.">
+<meta property="og:title" content="Paraglide: say it, your computer does it">
+<meta property="og:description" content="Open-source voice computer-use agent in Rust. Public beta.">
+<meta property="og:image" content="ui.png">
+<link rel="icon" href="logo.svg" type="image/svg+xml">
+<style>
+  :root {
+    --bg: #F7F8FB; --surface: #FFFFFF; --surface-2: #F1F3F8; --border: #E4E7EF;
+    --text: #12142B; --text-2: #565A75; --text-3: #8A8EA6;
+    --brand: #1E2050; --accent: #E85D04; --accent-2: #C94F00; --accent-soft: #FFF1E7; --accent-line: #FFD3B3;
+    --ok: #15803D; --ok-soft: #E9F7EF; --ink: #0E1030;
+    --shadow: 0 1px 2px rgba(18,20,43,.04), 0 10px 30px rgba(18,20,43,.08);
+    --font: Inter, "SF Pro Text", "Segoe UI Variable", "Segoe UI", "Adwaita Sans", Cantarell, system-ui, sans-serif;
+    --mono: "JetBrains Mono", "SF Mono", "Cascadia Code", "DejaVu Sans Mono", ui-monospace, monospace;
+    --ease: cubic-bezier(.2,.8,.2,1);
+  }
+  * { box-sizing: border-box; margin: 0; }
+  html { scroll-behavior: smooth; }
+  body { font: 16px/1.6 var(--font); color: var(--text); background: var(--bg); -webkit-font-smoothing: antialiased; }
+  a { color: inherit; text-decoration: none; }
+  img { max-width: 100%; display: block; }
+  svg.i { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; flex: none; }
+  .wrap { width: min(1160px, calc(100% - 40px)); margin: 0 auto; }
+  :focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; border-radius: 6px; }
+
+  /* Beta banner + nav */
+  .banner { background: var(--brand); color: #fff; font-size: 13.5px; text-align: center; padding: 8px 16px; }
+  .banner b { color: var(--accent-line); }
+  .banner a { text-decoration: underline; text-underline-offset: 3px; }
+  nav { position: sticky; top: 0; z-index: 20; background: rgba(247,248,251,.85); backdrop-filter: saturate(1.4) blur(12px); border-bottom: 1px solid transparent; transition: border-color .2s; }
+  nav.scrolled { border-bottom-color: var(--border); }
+  nav .wrap { display: flex; align-items: center; gap: 28px; height: 64px; }
+  .brand { display: flex; align-items: center; gap: 10px; font-weight: 700; font-size: 18px; letter-spacing: -.01em; }
+  .brand img { width: 34px; height: 34px; }
+  .pill { font-size: 11px; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; color: var(--accent); background: var(--accent-soft); border: 1px solid var(--accent-line); padding: 2px 8px; border-radius: 999px; }
+  .links { display: flex; gap: 24px; font-size: 14.5px; color: var(--text-2); }
+  .links a:hover { color: var(--text); }
+  .nav-cta { margin-left: auto; display: flex; gap: 10px; }
+
+  .btn { display: inline-flex; align-items: center; gap: 8px; height: 44px; padding: 0 18px; border-radius: 12px; font-weight: 600; font-size: 15px; cursor: pointer; border: 1px solid var(--border); background: var(--surface); transition: transform .15s var(--ease), box-shadow .2s, background .2s; }
+  .btn:hover { box-shadow: var(--shadow); transform: translateY(-1px); }
+  .btn.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+  .btn.primary:hover { background: var(--accent-2); }
+  .btn.sm { height: 38px; padding: 0 14px; font-size: 14px; }
+
+  /* Hero */
+  .hero { padding: 72px 0 40px; text-align: center; position: relative; overflow: hidden; }
+  .hero::before { content: ""; position: absolute; inset: -200px 0 auto; height: 620px; background: radial-gradient(600px 300px at 50% 30%, rgba(232,93,4,.10), transparent 70%); pointer-events: none; }
+  .badge { display: inline-flex; align-items: center; gap: 8px; font-size: 13.5px; color: var(--text-2); background: var(--surface); border: 1px solid var(--border); border-radius: 999px; padding: 5px 14px 5px 6px; box-shadow: 0 1px 2px rgba(18,20,43,.04); position: relative; }
+  .badge .pill { padding: 2px 8px; }
+  h1 { font-size: clamp(40px, 6.4vw, 72px); line-height: 1.04; letter-spacing: -.035em; font-weight: 800; margin: 22px auto 18px; max-width: 14ch; position: relative; }
+  h1 em { font-style: normal; color: var(--accent); }
+  .lede { font-size: clamp(17px, 2vw, 20px); color: var(--text-2); max-width: 640px; margin: 0 auto; position: relative; }
+  .cta { display: flex; gap: 12px; justify-content: center; flex-wrap: wrap; margin-top: 32px; position: relative; }
+  .fine { font-size: 13.5px; color: var(--text-3); margin-top: 14px; position: relative; }
+
+  .shot { position: relative; margin: 56px auto 0; max-width: 1060px; }
+  .frame { border-radius: 16px; background: var(--surface); border: 1px solid var(--border); box-shadow: 0 30px 80px rgba(18,20,43,.16), 0 2px 6px rgba(18,20,43,.06); overflow: hidden; }
+  .frame .bar { height: 38px; display: flex; align-items: center; gap: 7px; padding: 0 14px; border-bottom: 1px solid var(--border); background: var(--surface-2); }
+  .frame .bar i { width: 11px; height: 11px; border-radius: 50%; background: #D9DCE6; }
+  .hud { position: absolute; right: -18px; bottom: -26px; width: 360px; text-align: left; background: var(--surface); border: 1px solid var(--border); border-left: 4px solid var(--accent); border-radius: 12px; padding: 12px 14px; box-shadow: 0 20px 50px rgba(18,20,43,.18); }
+  .hud .top { display: flex; align-items: center; gap: 8px; font-size: 13px; font-weight: 650; }
+  .hud .top img { width: 20px; }
+  .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--accent); animation: pulse 1.4s infinite; }
+  .hud .count { margin-left: auto; color: var(--text-2); font-weight: 500; font-variant-numeric: tabular-nums; }
+  .hud .count b { color: var(--text); }
+  .hud .line { display: flex; align-items: center; gap: 8px; margin-top: 6px; font-size: 14px; white-space: nowrap; overflow: hidden; }
+  .hud .line span { overflow: hidden; text-overflow: ellipsis; font-style: italic; color: var(--text-2); }
+  .bars { display: flex; gap: 2px; align-items: center; height: 16px; }
+  .bars i { width: 3px; border-radius: 2px; background: var(--accent); animation: bars 1s infinite ease-in-out; }
+  .bars i:nth-child(2) { animation-delay: .15s } .bars i:nth-child(3) { animation-delay: .3s } .bars i:nth-child(4) { animation-delay: .45s }
+  @keyframes bars { 0%, 100% { height: 4px } 50% { height: 15px } }
+  @keyframes pulse { 50% { opacity: .35 } }
+
+  /* Numbers */
+  .stats { display: grid; grid-template-columns: repeat(4, 1fr); gap: 1px; background: var(--border); border: 1px solid var(--border); border-radius: 16px; overflow: hidden; margin-top: 88px; }
+  .stat { background: var(--surface); padding: 26px 24px; }
+  .stat b { display: block; font-size: 34px; letter-spacing: -.03em; line-height: 1.1; font-variant-numeric: tabular-nums; }
+  .stat b small { font-size: 18px; color: var(--text-2); font-weight: 600; margin-left: 2px; }
+  .stat span { display: block; color: var(--text-2); font-size: 14px; margin-top: 6px; }
+  .src { text-align: center; font-size: 13px; color: var(--text-3); margin-top: 12px; }
+  .src a { text-decoration: underline; text-underline-offset: 3px; }
+
+  section { padding: 104px 0 0; }
+  .eyebrow { font-size: 13px; font-weight: 700; letter-spacing: .08em; text-transform: uppercase; color: var(--accent); }
+  h2 { font-size: clamp(30px, 4vw, 44px); line-height: 1.12; letter-spacing: -.03em; font-weight: 800; margin: 10px 0 14px; max-width: 20ch; }
+  .sub { color: var(--text-2); font-size: 18px; max-width: 620px; }
+  .center { text-align: center; } .center h2, .center .sub { margin-left: auto; margin-right: auto; }
+
+  /* Steps */
+  .steps { display: grid; grid-template-columns: repeat(4, 1fr); gap: 16px; margin-top: 44px; counter-reset: s; }
+  .step { background: var(--surface); border: 1px solid var(--border); border-radius: 16px; padding: 22px; position: relative; }
+  .step::before { counter-increment: s; content: counter(s); position: absolute; top: 18px; right: 20px; font-weight: 800; font-size: 13px; color: var(--text-3); }
+  .ico { width: 42px; height: 42px; border-radius: 12px; display: grid; place-items: center; background: var(--accent-soft); color: var(--accent); margin-bottom: 14px; }
+  .step h3, .card h3 { font-size: 17px; letter-spacing: -.01em; }
+  .step p, .card p { color: var(--text-2); font-size: 14.5px; margin-top: 6px; }
+  .diagram { margin-top: 28px; background: var(--surface); border: 1px solid var(--border); border-radius: 16px; padding: 20px; }
+
+  /* Demo */
+  .demo { margin-top: 104px; background: var(--ink); color: #E8E9F3; border-radius: 24px; padding: 56px; display: grid; grid-template-columns: 1fr 1.25fr; gap: 48px; align-items: center; }
+  .demo .eyebrow { color: #FF9A5A; }
+  .demo h2 { color: #fff; }
+  .demo .sub { color: #A9ACC7; }
+  .demo ul { list-style: none; padding: 0; margin-top: 22px; display: grid; gap: 10px; color: #C9CBE0; font-size: 15px; }
+  .demo li { display: flex; gap: 10px; align-items: flex-start; }
+  .demo li svg { color: #FF9A5A; margin-top: 3px; }
+  .term { background: #070820; border: 1px solid #23264F; border-radius: 14px; overflow: hidden; }
+  .term .bar { height: 36px; display: flex; align-items: center; gap: 7px; padding: 0 14px; border-bottom: 1px solid #23264F; color: #6E7199; font-size: 12.5px; }
+  .term .bar i { width: 10px; height: 10px; border-radius: 50%; background: #2C2F5C; }
+  .term .bar span { margin-left: 8px; }
+  .term pre { font: 13px/1.75 var(--mono); padding: 18px 20px; min-height: 360px; white-space: pre-wrap; }
+  .term .y { color: #FFB07A; } .term .g { color: #7EE2A0; } .term .m { color: #6E7199; } .term .w { color: #fff; }
+  .caret { display: inline-block; width: 8px; height: 15px; background: #FFB07A; vertical-align: -2px; animation: pulse 1s infinite; }
+
+  /* Features */
+  .grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 16px; margin-top: 44px; }
+  .card { background: var(--surface); border: 1px solid var(--border); border-radius: 16px; padding: 24px; transition: transform .2s var(--ease), box-shadow .2s; }
+  .card:hover { transform: translateY(-2px); box-shadow: var(--shadow); }
+  .card .tag { display: inline-block; font-size: 12px; font-weight: 600; color: var(--ok); background: var(--ok-soft); border-radius: 999px; padding: 1px 9px; margin-top: 12px; }
+
+  /* Download */
+  .dl { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; margin-top: 44px; }
+  .os { background: var(--surface); border: 1px solid var(--border); border-radius: 20px; padding: 28px; display: flex; flex-direction: column; }
+  .os.main { border-color: var(--accent-line); box-shadow: 0 0 0 4px var(--accent-soft); }
+  .os .head { display: flex; align-items: center; gap: 12px; }
+  .os .head .ico { margin: 0; }
+  .os h3 { font-size: 20px; }
+  .os .head .pill { margin-left: auto; }
+  .os .pill.gray { color: var(--text-2); background: var(--surface-2); border-color: var(--border); }
+  .os ul { margin: 18px 0 24px; padding-left: 20px; color: var(--text-2); font-size: 14.5px; display: grid; gap: 6px; }
+  .os .btn { margin-top: auto; justify-content: center; }
+  .quick { margin-top: 16px; background: var(--surface); border: 1px solid var(--border); border-radius: 16px; padding: 20px 24px; }
+  .quick ol { padding-left: 20px; color: var(--text-2); display: grid; gap: 6px; font-size: 15px; }
+  code { font: 13.5px var(--mono); background: var(--surface-2); border: 1px solid var(--border); padding: 1px 6px; border-radius: 6px; color: var(--text); }
+
+  /* FAQ */
+  .faq { max-width: 780px; margin: 40px auto 0; display: grid; gap: 10px; }
+  details { background: var(--surface); border: 1px solid var(--border); border-radius: 14px; padding: 4px 22px; }
+  summary { cursor: pointer; list-style: none; padding: 16px 0; font-weight: 600; display: flex; justify-content: space-between; gap: 16px; }
+  summary::-webkit-details-marker { display: none; }
+  summary::after { content: "+"; color: var(--text-3); font-size: 20px; line-height: 1; transition: transform .2s; }
+  details[open] summary::after { transform: rotate(45deg); }
+  details p { color: var(--text-2); padding-bottom: 18px; font-size: 15px; }
+
+  .final { margin: 104px 0 0; text-align: center; background: var(--surface); border: 1px solid var(--border); border-radius: 24px; padding: 64px 24px; background-image: radial-gradient(500px 200px at 50% 0%, rgba(232,93,4,.09), transparent 70%); }
+  footer { padding: 48px 0 56px; color: var(--text-3); font-size: 14px; }
+  footer .wrap { display: flex; gap: 24px; align-items: center; flex-wrap: wrap; }
+  footer .brand { font-size: 15px; color: var(--text); }
+  footer .brand img { width: 26px; height: 26px; }
+  footer nav { all: unset; display: flex; gap: 20px; margin-left: auto; }
+  footer a:hover { color: var(--text); }
+
+  @media (max-width: 960px) {
+    .links { display: none; }
+    .steps, .stats { grid-template-columns: 1fr 1fr; }
+    .grid { grid-template-columns: 1fr 1fr; }
+    .demo { grid-template-columns: 1fr; padding: 36px 24px; }
+    .hud { right: 8px; bottom: -30px; width: min(340px, 80%); }
+  }
+  @media (max-width: 640px) {
+    .grid, .dl, .steps { grid-template-columns: 1fr; }
+    .nav-cta .btn:not(.primary) { display: none; }
+    .term pre { min-height: 300px; font-size: 12px; }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    *, *::before, *::after { animation: none !important; transition: none !important; }
+    html { scroll-behavior: auto; }
+  }
+</style>
+</head>
+<body>
+
+<div class="banner"><b>Public beta.</b> Paraglide is early and changes fast. Expect rough edges, and
+  <a href="https://github.com/priyanshusaini105/Paraglide/issues">tell us what breaks</a>.</div>
+
+<nav id="nav">
+  <div class="wrap">
+    <a class="brand" href="#top" aria-label="Paraglide home"><img src="logo.svg" alt="">Paraglide <span class="pill">Beta</span></a>
+    <div class="links">
+      <a href="#how">How it works</a><a href="#features">Features</a><a href="#download">Download</a><a href="#faq">FAQ</a>
+    </div>
+    <div class="nav-cta">
+      <a class="btn sm" href="https://github.com/priyanshusaini105/Paraglide">
+        <svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 19c-4.3 1.4-4.3-2.5-6-3m12 5v-3.5c0-1 .1-1.4-.5-2 2.8-.3 5.5-1.4 5.5-6a4.6 4.6 0 0 0-1.3-3.2 4.2 4.2 0 0 0-.1-3.2s-1.1-.3-3.5 1.3a12.3 12.3 0 0 0-6.2 0C6.5 2.8 5.4 3.1 5.4 3.1a4.2 4.2 0 0 0-.1 3.2A4.6 4.6 0 0 0 4 9.5c0 4.6 2.7 5.7 5.5 6-.6.6-.6 1.2-.5 2V21"/></svg>GitHub</a>
+      <a class="btn sm primary" href="#download">Download beta</a>
+    </div>
+  </div>
+</nav>
+
+<main id="top">
+<header class="hero">
+  <div class="wrap">
+    <span class="badge"><span class="pill">Beta</span>v0.1 · open source · Linux and Windows</span>
+    <h1>Say it. Your computer <em>does it.</em></h1>
+    <p class="lede">Paraglide is a voice agent for your desktop. Talk at full speed: it understands
+      while you're still speaking and starts acting about a second after you stop.</p>
+    <div class="cta">
+      <a class="btn primary" href="#download" id="heroDl">
+        <svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12M7 10l5 5 5-5M5 21h14"/></svg><span>Download the beta</span></a>
+      <a class="btn" href="https://github.com/priyanshusaini105/Paraglide">
+        <svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="m12 3 2.7 5.6 6.1.9-4.4 4.3 1 6.1L12 17l-5.5 2.9 1-6.1-4.4-4.3 6.1-.9z"/></svg>Star on GitHub</a>
+    </div>
+    <p class="fine">Free and open source (MIT or Apache-2.0). Bring your own model key.</p>
+
+    <div class="shot">
+      <div class="frame">
+        <div class="bar"><i></i><i></i><i></i></div>
+        <img src="ui.png" width="1440" height="900" alt="The Paraglide app: a sidebar with status and history, and a feed of requests with their steps and timings">
+      </div>
+      <div class="hud" aria-hidden="true">
+        <div class="top"><img src="logo.svg" alt=""><span class="dot"></span>Working<span class="count"><b>4</b> tasks · <b id="clock">6.2 s</b></span></div>
+        <div class="line"><div class="bars"><i></i><i></i><i></i><i></i></div><span>…and play the first one</span></div>
+      </div>
+    </div>
+
+    <div class="stats">
+      <div class="stat"><b>~1.0<small>s</small></b><span>from the end of your sentence to the first action (median)</span></div>
+      <div class="stat"><b>130<small>ms</small></b><span>speech-to-text, on your own GPU</span></div>
+      <div class="stat"><b>50/50</b><span>requests understood right in our test set</span></div>
+      <div class="stat"><b>0</b><span>AI calls when it repeats something it learned</span></div>
+    </div>
+    <p class="src">Measured, not estimated: every number is reproducible from <a href="https://github.com/priyanshusaini105/Paraglide/blob/main/bench/RESULTS.md">bench/RESULTS.md</a>.</p>
+  </div>
+</header>
+
+<section id="how">
+  <div class="wrap">
+    <div class="center">
+      <span class="eyebrow">How it works</span>
+      <h2>From your voice to a click in about a second</h2>
+      <p class="sub">No wake word and no button. The mic stays open, and each step starts before the last one has finished.</p>
+    </div>
+    <div class="steps">
+      <div class="step"><div class="ico"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="2" width="6" height="12" rx="3"/><path d="M5 10a7 7 0 0 0 14 0M12 17v4"/></svg></div>
+        <h3>Listen</h3><p>Voice detection runs every 32 ms. Whisper transcribes on your GPU while you're still talking.</p></div>
+      <div class="step"><div class="ico"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v4M12 17v4M3 12h4M17 12h4M6 6l2.5 2.5M15.5 15.5 18 18M6 18l2.5-2.5M15.5 8.5 18 6"/></svg></div>
+        <h3>Understand</h3><p>A fast model turns "search on google for deepseek" into plain steps. It starts before you finish the sentence.</p></div>
+      <div class="step"><div class="ico"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="m4 4 7 17 2.5-7.5L21 11z"/></svg></div>
+        <h3>Act</h3><p>Simple steps run at once. Anything that needs the screen goes to an agent that looks, clicks and checks.</p></div>
+      <div class="step"><div class="ico"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12a9 9 0 1 0 3-6.7L3 8M3 3v5h5"/></svg></div>
+        <h3>Learn</h3><p>Every session is scored. A request that worked is replayed next time with no AI call at all.</p></div>
+    </div>
+    <div class="diagram"><img src="architecture.svg" width="1150" height="620" alt="Architecture: the microphone feeds voice detection and local Whisper, a fast model turns speech into commands, simple commands run directly, screen tasks go to a screenshot agent, and memory replays what worked"></div>
+
+    <div class="demo">
+      <div>
+        <span class="eyebrow">Talk at full speed</span>
+        <h2>It keeps up with you</h2>
+        <p class="sub">Say the next thing while the last one runs. It's understood right away and waits its turn.</p>
+        <ul>
+          <li><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg>"Stop" stops whatever is running</li>
+          <li><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg>"Open Firefox... no wait, Brave" opens Brave</li>
+          <li><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg>Volume, play and pause work by voice</li>
+        </ul>
+      </div>
+      <div class="term" aria-label="A real session log">
+        <div class="bar"><i></i><i></i><i></i><span>paraglide · a real session, dry run</span></div>
+        <pre id="log"></pre>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section id="features">
+  <div class="wrap">
+    <div class="center">
+      <span class="eyebrow">Features</span>
+      <h2>Built for speed, and it stays out of your way</h2>
+    </div>
+    <div class="grid">
+      <div class="card"><div class="ico"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M2 12h3l3-8 4 16 3-8h7"/></svg></div>
+        <h3>Always listening, locally</h3><p>The mic never closes, so the first word is never lost. Speech becomes text on your machine. Audio isn't uploaded.</p><span class="tag">130 ms on the GPU</span></div>
+      <div class="card"><div class="ico"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M13 2 3 14h9l-1 8 10-12h-9z"/></svg></div>
+        <h3>Acts while you talk</h3><p>In "open Brave and search for cats", Brave is already opening by the time you reach the search.</p><span class="tag">~1 s to first action</span></div>
+      <div class="card"><div class="ico"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12a9 9 0 1 0 3-6.7L3 8M3 3v5h5"/></svg></div>
+        <h3>Gets faster with use</h3><p>It remembers what worked and replays it without asking any model. Saying it again quickly tells it the last try failed.</p><span class="tag">0 AI calls on replay</span></div>
+      <div class="card"><div class="ico"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3 4 6v6c0 5 3.5 8 8 9 4.5-1 8-4 8-9V6z"/></svg></div>
+        <h3>Asks before risky steps</h3><p>Sending, deleting and paying wait for your Allow, right in the corner overlay. You can turn asking off for the session.</p></div>
+      <div class="card"><div class="ico"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="14" rx="2"/><path d="M13 14h5"/></svg></div>
+        <h3>Live overlay</h3><p>While it works, the app steps aside and a small strip shows what it hears, what it's doing, and a task count with a timer.</p></div>
+      <div class="card"><div class="ico"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 3 3 5M19 3l2 2M3 19l2 2M21 19l-2 2M12 8v4l2 2"/><circle cx="12" cy="12" r="7"/></svg></div>
+        <h3>Kill switch</h3><p>Move the mouse into any screen corner and everything stops at once. Dry run is the default until you add <code>--live</code>.</p></div>
+    </div>
+  </div>
+</section>
+
+<section id="download">
+  <div class="wrap">
+    <div class="center">
+      <span class="eyebrow">Download</span>
+      <h2>Try the beta</h2>
+      <p class="sub">One small app, nothing to install system-wide. You need an <a href="https://openrouter.ai" style="text-decoration:underline">OpenRouter</a> key for the understanding and screen models.</p>
+    </div>
+    <div class="dl">
+      <div class="os main" id="osLinux">
+        <div class="head"><div class="ico"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><rect x="2" y="4" width="20" height="13" rx="2"/><path d="M8 21h8M12 17v4"/></svg></div><h3>Linux</h3><span class="pill">Beta</span></div>
+        <ul><li>GNOME on Wayland (tested), x86-64</li><li>Needs PipeWire, WebKitGTK 4.1 and a Vulkan GPU driver</li><li>Built on Ubuntu 24.04</li></ul>
+        <a class="btn primary" href="https://github.com/priyanshusaini105/Paraglide/releases/latest">
+          <svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12M7 10l5 5 5-5M5 21h14"/></svg>Download for Linux</a>
+      </div>
+      <div class="os" id="osWin">
+        <div class="head"><div class="ico"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 5.5 10.5 4.5v7H3zM12 4.2 21 3v8.5h-9zM3 12.5h7.5v7L3 18.5zM12 12.5h9V21l-9-1.2z"/></svg></div><h3>Windows</h3><span class="pill gray">Preview</span></div>
+        <ul><li>Windows 10 and 11, x86-64</li><li>Needs a current GPU driver (Vulkan) and WebView2</li><li>New and untested on real desktops: reports welcome</li></ul>
+        <a class="btn" href="https://github.com/priyanshusaini105/Paraglide/releases/latest">
+          <svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12M7 10l5 5 5-5M5 21h14"/></svg>Download for Windows</a>
+      </div>
+    </div>
+    <div class="quick">
+      <ol>
+        <li>Unpack it, and put <a href="https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-small.bin" style="text-decoration:underline">ggml-small.bin</a> (466 MB, the speech model) in its <code>models</code> folder.</li>
+        <li>Copy <code>.env.example</code> to <code>.env</code> and add your <code>OPENROUTER_API_KEY</code>.</li>
+        <li>Run <code>paraglide</code>. It starts in dry run; <code>paraglide ui --live</code> really clicks and types.</li>
+      </ol>
+    </div>
+  </div>
+</section>
+
+<section id="faq">
+  <div class="wrap">
+    <div class="center"><span class="eyebrow">FAQ</span><h2>Questions</h2></div>
+    <div class="faq">
+      <details><summary>Is it free?</summary><p>Yes. Paraglide is open source under MIT or Apache-2.0. You pay your model provider for what you use; most requests take one small, fast model call, and replays take none.</p></details>
+      <details><summary>Does my voice leave my computer?</summary><p>No. Speech-to-text runs locally with Whisper. The text of your request goes to the model you chose, and for screen tasks, a screenshot does too. Logs and recordings stay in a local folder.</p></details>
+      <details><summary>Is it safe to let it control my computer?</summary><p>It starts in dry run, showing what it would do. In live mode, steps that send, delete or pay wait for your OK, and moving the mouse into a screen corner stops everything. It's beta software: keep an eye on it.</p></details>
+      <details><summary>Which models does it use?</summary><p>A fast model turns what you said into steps (Qwen on Cerebras through OpenRouter by default), and a vision model handles screen tasks (Gemini Flash-Lite by default). Groq, Cerebras, Gemini and others work too.</p></details>
+      <details><summary>What about macOS?</summary><p>Planned after Windows. Linux on GNOME is the most tested today.</p></details>
+      <details><summary>Is it affiliated with OpenAI?</summary><p>No. It's an independent open-source alternative to voice computer-use agents like OpenAI's Skydive.</p></details>
+    </div>
+
+    <div class="final">
+      <span class="pill">Public beta</span>
+      <h2 style="margin:14px auto 12px">Stop clicking. Start talking.</h2>
+      <p class="sub" style="margin:0 auto">Free, open source, and fast. Help shape it while it's early.</p>
+      <div class="cta"><a class="btn primary" href="#download">Download the beta</a><a class="btn" href="https://github.com/priyanshusaini105/Paraglide">View the source</a></div>
+    </div>
+  </div>
+</section>
+</main>
+
+<footer>
+  <div class="wrap">
+    <span class="brand"><img src="logo.svg" alt="">Paraglide <span class="pill">Beta</span></span>
+    <span>MIT or Apache-2.0 · Not affiliated with OpenAI</span>
+    <nav aria-label="Footer"><a href="https://github.com/priyanshusaini105/Paraglide">GitHub</a><a href="https://github.com/priyanshusaini105/Paraglide/issues">Report an issue</a><a href="https://github.com/priyanshusaini105/Paraglide/blob/main/SECURITY.md">Security</a></nav>
+  </div>
+</footer>
+
+<script>
+  // Sticky nav border once scrolled.
+  const nav = document.getElementById('nav');
+  addEventListener('scroll', () => nav.classList.toggle('scrolled', scrollY > 8), { passive: true });
+
+  // Point the main button at the visitor's system.
+  if (/Windows/.test(navigator.userAgent)) {
+    document.getElementById('heroDl').querySelector('span').textContent = 'Download for Windows (preview)';
+    const w = document.getElementById('osWin'), l = document.getElementById('osLinux');
+    w.classList.add('main'); l.classList.remove('main'); w.parentNode.insertBefore(w, l);
+  }
+
+  // A real session (dry run), played back line by line.
+  const log = [
+    ['y', 'heard: "Find the cheapest flight to Mumbai next Friday."'],
+    ['m', '  understood while you talked · +888 ms'],
+    ['w', '  search "cheapest flight to Mumbai next Friday"'],
+    ['y', 'heard: "Stop."'],
+    ['g', '  stopped what was running'],
+    ['y', 'heard: "Open Firefox."  "No wait. Brave."'],
+    ['w', '  open "brave"                    +992 ms'],
+    ['y', 'heard: "New tab. YouTube."'],
+    ['w', '  press ctrl+t'],
+    ['w', '  open "https://www.youtube.com"  +1127 ms'],
+    ['y', 'heard: "Open a new tab."'],
+    ['g', '  learned, no AI call · press ctrl+t  +320 ms'],
+  ];
+  const pre = document.getElementById('log');
+  const esc = (s) => s.replace(/[&<>]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' }[c]));
+  const show = (n) => { pre.innerHTML = log.slice(0, n).map(([c, t]) => `<span class="${c}">${esc(t)}</span>`).join('\n') + (n < log.length ? '\n<span class="caret"></span>' : ''); };
+  if (matchMedia('(prefers-reduced-motion: reduce)').matches) show(log.length);
+  else {
+    let n = 0, started = false;
+    const tick = () => { show(++n); if (n < log.length) setTimeout(tick, log[n][0] === 'y' ? 900 : 450); else setTimeout(() => { n = 0; tick(); }, 4000); };
+    new IntersectionObserver((es, o) => { if (es[0].isIntersecting && !started) { started = true; o.disconnect(); tick(); } }).observe(pre);
+    show(0);
+  }
+
+  // The overlay's stopwatch ticks, as in the app.
+  const clock = document.getElementById('clock'); let t0 = performance.now() - 6200;
+  setInterval(() => { const s = (performance.now() - t0) / 1000; if (s > 30) t0 = performance.now(); clock.textContent = s.toFixed(1) + ' s'; }, 100);
+</script>
+</body>
+</html>
