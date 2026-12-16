@@ -8,6 +8,8 @@ use std::fs::File;
 use std::io::{BufRead, Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use anyhow::{bail, Context, Result};
@@ -39,7 +41,7 @@ const MAX_EDGE: u32 = 1280;
 const RISKY_WORDS: &[&str] = &[
     "send", "delete", "remove", "erase", "move to trash", "pay", "purchase", "buy", "checkout", "place order",
     "submit", "post", "publish", "transfer", "uninstall", "format", "shut down", "shutdown", "reboot", "restart",
-    "sudo", "rm ", "password", "sign out", "log out",
+    "sudo", "rm ", "password", "sign out", "log out", "close all", "quit",
 ];
 
 #[derive(Debug, Clone, PartialEq)]
@@ -71,7 +73,46 @@ fn scroll_steps(words: &[&str]) -> Option<i32> {
         "up" => -1,
         _ => return None,
     };
-    Some(dir * words.get(2).and_then(|n| n.parse().ok()).unwrap_or(5))
+    // Wheel clicks, not pixels: the model sometimes asks for "scroll down 300".
+    Some(dir * words.get(2).and_then(|n| n.parse::<i32>().ok()).unwrap_or(5).clamp(1, 15))
+}
+
+/// Spoken scrolling: "scroll a bit", "let's go a bit down", "a little bit more", "scroll up 3".
+fn spoken_scroll(lower: &str) -> Option<i32> {
+    let w: Vec<&str> = lower.split(|c: char| !c.is_alphanumeric()).filter(|w| !w.is_empty()).collect();
+    let has = |x: &str| w.contains(&x);
+    let more_only = matches!(w.join(" ").as_str(), "more" | "a bit more" | "a little more" | "a little bit more" | "bit more" | "keep going" | "more down" | "further");
+    let scrollish = has("scroll") || more_only || (w.len() <= 6 && (has("down") || has("up")) && ["bit", "little", "more", "go", "page", "further"].iter().any(|x| has(x)));
+    if !scrollish {
+        return None;
+    }
+    let dir = if has("up") { -1 } else { 1 };
+    let n = w.iter().find_map(|x| x.parse::<i32>().ok()).unwrap_or(if has("bit") || has("little") { 3 } else { 5 });
+    Some(dir * n.clamp(1, 15))
+}
+
+/// Questions go straight to a search: "what is the latest deepseek model", "latest X", "how to Y".
+/// Not questions about the screen ("what is this", "what's on my screen").
+fn question_search(lower: &str) -> Option<String> {
+    let w: Vec<&str> = lower.split(|c: char| !c.is_alphanumeric() && c != '\'').filter(|w| !w.is_empty()).collect();
+    let first = *w.first()?;
+    let asks = matches!(first, "what" | "what's" | "whats" | "who" | "who's" | "when" | "where" | "which" | "why" | "latest")
+        || (first == "how" && w.get(1).is_some_and(|n| matches!(*n, "to" | "much" | "many" | "old" | "big" | "long" | "do" | "does")));
+    let about_screen = w.iter().any(|x| matches!(*x, "this" | "here" | "screen" | "page" | "my" | "these" | "that"));
+    (asks && !about_screen && w.len() >= 3).then(|| search_url(&format!("search for {}", w.join(" ")))).flatten()
+}
+
+/// Words a sentence doesn't end on: if a transcript stops here, you paused mid-request.
+const DANGLING: &[&str] = &[
+    "to", "for", "and", "the", "a", "an", "of", "with", "in", "on", "at", "or", "but", "then", "my", "your", "is", "are",
+    "want", "like", "so", "because", "about", "from", "into", "some", "can", "could",
+];
+
+/// "Search for...", "For this model, I want you to", "Yeah, and..." are not finished requests.
+fn incomplete(text: &str) -> bool {
+    let t = text.trim();
+    let last = t.split_whitespace().last().unwrap_or("").trim_matches(|c: char| !c.is_alphanumeric()).to_lowercase();
+    t.ends_with("...") || t.ends_with('…') || t.ends_with(',') || DANGLING.contains(&last.as_str())
 }
 
 /// One line of the planner's reply. Returns the command and the model's own RISKY flag.
@@ -161,13 +202,26 @@ fn fast_path(said: &str) -> Option<Cmd> {
     let said = said.trim().trim_end_matches(['.', '!', '?', ',']).trim();
     let said = said.strip_prefix("please ").or(said.strip_prefix("Please ")).unwrap_or(said);
     let lower = said.to_lowercase();
+    if let Some(url) = question_search(&lower) {
+        return Some(Cmd::Open(url));
+    }
+    if let Some(n) = spoken_scroll(&lower) {
+        return Some(Cmd::Scroll(n));
+    }
     let words: Vec<&str> = lower.split_whitespace().collect();
+    // "go to github dot com": a website, opened directly (not "go to settings", which is in-app).
+    for lead in ["go to ", "goto ", "visit ", "navigate to ", "open up "] {
+        if let Some(site) = lower.strip_prefix(lead) {
+            if let Some(Target::Url(_)) = open_target(site) {
+                return Some(Cmd::Open(site.to_string()));
+            }
+        }
+    }
     match *words.first()? {
         "open" | "launch" | "start" if words.len() > 1 => {
             let target = rest(said);
             open_target(&target).map(|_| Cmd::Open(target))
         }
-        "scroll" => scroll_steps(&words).map(Cmd::Scroll),
         "type" if words.len() > 1 => Some(Cmd::Type(rest(said))),
         "press" if words.len() == 2 && keysyms(words[1]).is_some() => Some(Cmd::Press(words[1].to_string())),
         _ => None,
@@ -237,9 +291,17 @@ fn open_target(what: &str) -> Option<Target> {
     }) {
         return Some(Target::App(id.clone()));
     }
+    // "vs code" -> "Visual Studio Code": every word longer than 2 letters is in the name or id.
+    let keys: Vec<&str> = w.split_whitespace().filter(|k| k.len() > 2).collect();
+    if keys.is_empty() {
+        return None;
+    }
     apps()
         .iter()
-        .filter(|(_, name)| name.split_whitespace().any(|n| n == w))
+        .filter(|(id, name)| {
+            let id = id.to_lowercase();
+            keys.iter().all(|k| name.split_whitespace().any(|n| n == *k) || id.split(['.', '-', '_']).any(|p| p == *k))
+        })
         .min_by_key(|(_, name)| name.len())
         .map(|(id, _)| Target::App(id.clone()))
 }
@@ -267,9 +329,14 @@ enum Event {
 
 /// Always-open mic: pw-record -> Silero VAD in 32 ms chunks -> one `Event::Spoken` per utterance.
 /// The mic never closes, so a Bluetooth headset never sleeps and the first word is never lost.
-struct Listener(Child);
+struct Listener(Child, Arc<AtomicBool>);
 
 impl Listener {
+    /// Has the mic delivered any real sound yet? (A missing or muted mic sends silence or exact zeros.)
+    fn hears_signal(&self) -> bool {
+        self.1.load(Ordering::Relaxed)
+    }
+
     fn start(tx: UnboundedSender<Event>) -> Result<Self> {
         // For tests: POC_MIC_WAV=file.wav plays a 16 kHz mono recording in real time instead of the mic.
         let mut child = match std::env::var("POC_MIC_WAV") {
@@ -285,6 +352,8 @@ impl Listener {
                 .context("pw-record (PipeWire) is needed for the microphone")?,
         };
         let mut out = child.stdout.take().unwrap();
+        let signal = Arc::new(AtomicBool::new(false));
+        let sig = signal.clone();
         std::thread::spawn(move || {
             let mut vad = match SileroVad::new() {
                 Ok(v) => v,
@@ -302,6 +371,9 @@ impl Listener {
                 while bytes.len() >= CHUNK * 2 {
                     let chunk: Vec<f32> =
                         bytes.drain(..CHUNK * 2).collect::<Vec<u8>>().chunks_exact(2).map(|b| i16::from_le_bytes([b[0], b[1]]) as f32 / 32768.0).collect();
+                    if chunk.iter().any(|s| s.abs() > 0.002) {
+                        sig.store(true, Ordering::Relaxed); // above about -54 dBFS: a live mic
+                    }
                     let Ok(p) = vad.forward_chunk(&chunk) else { continue };
                     if !speaking {
                         before.push_back(chunk);
@@ -338,7 +410,7 @@ impl Listener {
                 }
             }
         });
-        Ok(Self(child))
+        Ok(Self(child, signal))
     }
 }
 
@@ -412,7 +484,7 @@ and a screenshot of the screen now. Reply with commands, one per line, and nothi
 click X Y \"label\"   (click the centre of an element; label = its visible text or name; {space})\n\
 type \"text\"        (type into the focused field)\n\
 press KEY           (a key or combo: enter, tab, escape, ctrl+l, alt+left, super)\n\
-scroll down N | scroll up N\n\
+scroll down N | scroll up N   (N = mouse-wheel steps, 1-10)\n\
 open \"App name or website\"\n\
 done \"short summary\"   (only when the screenshot shows the request is complete)\n\
 Rules:\n\
@@ -421,6 +493,8 @@ Never type into a terminal unless the user asked for it.\n\
 - The web browser here is {browser}. To find information, type the search words (not a website address) into the browser's \
 address bar and press enter: the results page usually shows the answer. Go to a website only when the user names it.\n\
 - Write only the steps you can take on this screen. After a click that opens or changes something, stop: you will get a new screenshot.\n\
+- If your steps are sure to finish the request (going to a website, a search, scrolling, opening an app), \
+end the same reply with done: don't wait for another screenshot. Otherwise stop after the step and check the next screenshot.\n\
 - If \"Already done\" or the screen shows the request is complete, reply done. If the user asked a question, put the answer in done. \
 Do not repeat steps that did not work; try another way.\n\
 - End a line with RISKY if it sends, deletes, buys, posts, runs a terminal command or cannot be undone. Never type passwords."
@@ -678,7 +752,8 @@ async fn agent(cx: &mut Ctx<'_>, client: &Client, spec: &Spec, said: &str, t0: I
         if n == 0 {
             return Ok(("no_commands", String::new()));
         }
-        if this_turn == last_turn {
+        let no_coords = |v: &Vec<String>| v.iter().map(|s| crate::memory::strip_coords(s)).collect::<Vec<_>>();
+        if no_coords(&this_turn) == no_coords(&last_turn) {
             println!("  stopped: the same steps again, they are not working");
             return Ok(("repeating", String::new()));
         }
@@ -757,7 +832,7 @@ pub async fn run(args: &[String]) -> Result<()> {
     );
 
     let (tx, mut events) = unbounded_channel();
-    let _listener = Listener::start(tx.clone())?;
+    let listener = Listener::start(tx.clone())?;
     std::thread::spawn(move || {
         for line in std::io::stdin().lock().lines() {
             let Ok(line) = line else { break };
@@ -766,7 +841,19 @@ pub async fn run(args: &[String]) -> Result<()> {
             }
         }
     });
-    tokio::time::sleep(Duration::from_millis(300)).await;
+    // Mic check: a Bluetooth headset sends zeros for ~1.5 s while it wakes, so allow 3 s.
+    let mic = Command::new("pactl").arg("get-default-source").output().map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string()).unwrap_or_default();
+    let t = Instant::now();
+    while !listener.hears_signal() && t.elapsed() < Duration::from_secs(3) {
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    let mic_ok = listener.hears_signal();
+    if mic_ok {
+        println!("mic: ok ({mic})");
+    } else {
+        println!("mic: SILENT ({mic}). Check the input device in Settings > Sound, or that the mic isn't muted. Typing still works.");
+    }
+    log.event(0, "mic", json!({"source": mic, "signal": mic_ok}));
     match *d.cursor.lock().unwrap() {
         Some((x, y)) => println!("kill switch armed: pointer seen at {x},{y}"),
         None => println!("kill switch: pointer not seen yet (it shows up once the mouse moves)"),
@@ -799,6 +886,8 @@ pub async fn run(args: &[String]) -> Result<()> {
     };
     // Streaming: clauses of the utterance in progress that already ran, and the last partial's clauses.
     let (mut utt, mut ran, mut last): (u64, usize, Vec<String>) = (0, 0, Vec::new());
+    // An unfinished sentence ("Search for...") waits here to be joined with what you say next.
+    let mut held: Option<(String, Instant)> = None;
     println!("\nlistening: just speak, or type a command (q quits)");
     loop {
         let event = match cx.pending.pop_front() {
@@ -871,6 +960,16 @@ pub async fn run(args: &[String]) -> Result<()> {
                     if already == 0 {
                         println!("  (ignored noise: {raw:?})");
                     }
+                    continue;
+                }
+                let said = match held.take() {
+                    Some((before, at)) if at.elapsed() < Duration::from_secs(8) => format!("{} {said}", before.trim_end_matches(['.', ',', '…'])),
+                    _ => said,
+                };
+                if incomplete(&said) {
+                    println!("  ... waiting for the rest: {said:?}");
+                    log.event(cx.req, "held", json!({"text": said}));
+                    held = Some((said, Instant::now()));
                     continue;
                 }
                 println!("  heard: {said:?}   (end of speech +{} · speech-to-text {})", ms(waited), ms(dt));
@@ -982,6 +1081,17 @@ mod tests {
         assert_eq!(fast_path("Press Enter."), Some(Cmd::Press("enter".into())));
         assert_eq!(fast_path("open github dot com"), Some(Cmd::Open("github dot com".into())));
         assert_eq!(fast_path("press the big button"), None);
+        assert_eq!(fast_path("Scroll a bit."), Some(Cmd::Scroll(3)));
+        assert_eq!(fast_path("Let's go a bit down."), Some(Cmd::Scroll(3)));
+        assert_eq!(fast_path("A little bit more."), Some(Cmd::Scroll(3)));
+        assert_eq!(fast_path("scroll up 3"), Some(Cmd::Scroll(-3)));
+        assert_eq!(fast_path("Go to Google dot com."), Some(Cmd::Open("google dot com".into())));
+        assert_eq!(fast_path("go to settings"), None);
+        assert_eq!(fast_path("What is the latest DeepSeek model?"), Some(Cmd::Open("https://www.google.com/search?q=what+is+the+latest+deepseek+model".into())));
+        assert_eq!(fast_path("what is this button"), None);
+        assert!(incomplete("Search for...") && incomplete("For this model, I want you to") && incomplete("Yeah, and..."));
+        assert!(!incomplete("Scroll down.") && !incomplete("close that") && !incomplete("But where are you?"));
+        assert_eq!(parse_line("scroll down 300"), Some((Cmd::Scroll(15), false)));
         assert_eq!(clauses("Open Chrome and search for cats, then scroll down."), vec!["Open Chrome", "search for cats,", "scroll down"].iter().map(|c| c.trim_end_matches(',').to_string()).collect::<Vec<_>>());
         assert_eq!(clauses("search for salt and pepper recipes"), vec!["search for salt and pepper recipes".to_string()]);
         assert_eq!(clauses("open brave and then go to github"), vec!["open brave".to_string(), "go to github".to_string()]);

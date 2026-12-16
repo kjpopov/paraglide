@@ -180,7 +180,7 @@ impl Memory {
 }
 
 /// `click 120 45 "Search"` -> `click "Search"`: past positions are rarely right on today's screen.
-fn strip_coords(step: &str) -> String {
+pub fn strip_coords(step: &str) -> String {
     match step.split_once('"') {
         Some((head, rest)) if head.trim_start().to_lowercase().starts_with("click") => format!("click \"{rest}"),
         _ => step.to_string(),
