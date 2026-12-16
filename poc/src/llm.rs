@@ -179,12 +179,20 @@ impl Client {
         })
     }
 
-    /// Streaming chat: time to first token and to the first complete line.
-    pub async fn chat_stream(&self, spec: &Spec, system: &str, user: &str, jpeg: Option<&[u8]>) -> Result<Streamed> {
+    /// Streaming chat: time to first token and to the first complete line. With `lines`, each
+    /// complete line is sent as soon as it arrives (the channel closes when the reply ends).
+    pub async fn chat_stream(
+        &self,
+        spec: &Spec,
+        system: &str,
+        user: &str,
+        jpeg: Option<&[u8]>,
+        lines: Option<tokio::sync::mpsc::UnboundedSender<String>>,
+    ) -> Result<Streamed> {
         let body = Self::body(spec, system, user, jpeg, 256, true);
         let (mut resp, t) = self.post(&spec.vendor, "chat/completions", |r| r.json(&body)).await?;
         let (mut buf, mut text) = (String::new(), String::new());
-        let (mut first_token, mut first_line) = (None, None);
+        let (mut first_token, mut first_line, mut sent) = (None, None, 0);
         while let Some(chunk) = resp.chunk().await? {
             buf.push_str(&String::from_utf8_lossy(&chunk));
             while let Some(nl) = buf.find('\n') {
@@ -199,7 +207,18 @@ impl Client {
                     if first_line.is_none() && text.trim_start().contains('\n') {
                         first_line = Some(t.elapsed());
                     }
+                    while let Some(nl) = text[sent..].find('\n') {
+                        if let Some(tx) = &lines {
+                            let _ = tx.send(text[sent..sent + nl].to_string());
+                        }
+                        sent += nl + 1;
+                    }
                 }
+            }
+        }
+        if let Some(tx) = &lines {
+            if !text[sent..].trim().is_empty() {
+                let _ = tx.send(text[sent..].to_string());
             }
         }
         let total = t.elapsed();

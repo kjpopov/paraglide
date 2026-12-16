@@ -166,19 +166,19 @@ pub(crate) fn ms(d: Duration) -> f64 {
     d.as_secs_f64() * 1000.0
 }
 
-struct Local {
+pub(crate) struct Local {
     ctx: whisper_rs::WhisperContext,
 }
 
 impl Local {
-    fn load(model: &str) -> Result<(Self, Duration)> {
+    pub(crate) fn load(model: &str) -> Result<(Self, Duration)> {
         let t = Instant::now();
         let ctx = whisper_rs::WhisperContext::new_with_params(&format!("models/ggml-{model}.bin"), Default::default())
             .with_context(|| format!("poc/models/ggml-{model}.bin"))?;
         Ok((Self { ctx }, t.elapsed()))
     }
 
-    fn transcribe(&self, audio: &[f32]) -> Result<(String, Duration)> {
+    pub(crate) fn transcribe(&self, audio: &[f32]) -> Result<(String, Duration)> {
         let t = Instant::now();
         let mut state = self.ctx.create_state()?;
         let mut p = whisper_rs::FullParams::new(whisper_rs::SamplingStrategy::Greedy { best_of: 1 });
@@ -298,10 +298,10 @@ pub async fn run(args: &[String]) -> Result<()> {
     let client = Client::new()?;
     let mut plan_lat: Vec<(String, Vec<f64>)> = Vec::new();
     for spec in &planners {
-        client.chat_stream(spec, PLANNER, "scroll down", Some(&jpeg)).await?; // warm-up
+        client.chat_stream(spec, PLANNER, "scroll down", Some(&jpeg), None).await?; // warm-up
         let (mut ft, mut fl) = (vec![], vec![]);
         for c in &clips {
-            let r = client.chat_stream(spec, PLANNER, &c.truth, Some(&jpeg)).await?;
+            let r = client.chat_stream(spec, PLANNER, &c.truth, Some(&jpeg), None).await?;
             ft.push(ms(r.first_token));
             fl.push(ms(r.first_line));
         }

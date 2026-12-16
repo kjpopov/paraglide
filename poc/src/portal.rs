@@ -6,7 +6,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use anyhow::{anyhow, bail, Context, Result};
-use ashpd::desktop::remote_desktop::{DeviceType, KeyState, RemoteDesktop, SelectDevicesOptions};
+use ashpd::desktop::remote_desktop::{Axis, DeviceType, KeyState, RemoteDesktop, SelectDevicesOptions};
 use ashpd::desktop::screencast::{CursorMode, Screencast, SelectSourcesOptions, SourceType};
 use ashpd::desktop::{PersistMode, Session};
 use pipewire as pw;
@@ -52,6 +52,8 @@ impl Frame {
 }
 
 pub type Latest = Arc<Mutex<Option<Frame>>>;
+/// Pointer position in stream pixels, from cursor metadata (only in `CursorMode::METADATA`).
+pub type Cursor = Arc<Mutex<Option<(i32, i32)>>>;
 
 pub struct Desktop {
     rd: RemoteDesktop,
@@ -61,6 +63,9 @@ pub struct Desktop {
     pub logical: (i32, i32),
     pub latest: Latest,
     pub frames: Arc<Mutex<u64>>,
+    pub cursor: Cursor,
+    /// Where we last put the pointer, so our own moves don't trip the corner kill switch.
+    pub moved_to: Mutex<(f64, f64)>,
 }
 
 fn token_path() -> std::path::PathBuf {
@@ -71,7 +76,7 @@ fn token_path() -> std::path::PathBuf {
 }
 
 impl Desktop {
-    pub async fn open() -> Result<Self> {
+    pub async fn open(cursor_mode: CursorMode) -> Result<Self> {
         let token = std::fs::read_to_string(token_path()).ok();
         let rd = RemoteDesktop::new().await?;
         let sc = Screencast::new().await?;
@@ -88,7 +93,7 @@ impl Desktop {
         sc.select_sources(
             &session,
             SelectSourcesOptions::default()
-                .set_cursor_mode(CursorMode::EMBEDDED)
+                .set_cursor_mode(cursor_mode)
                 .set_sources(SourceType::MONITOR)
                 .set_multiple(false),
         )
@@ -106,17 +111,60 @@ impl Desktop {
 
         let latest: Latest = Arc::new(Mutex::new(None));
         let frames = Arc::new(Mutex::new(0u64));
-        let (l, f) = (latest.clone(), frames.clone());
+        let cursor: Cursor = Arc::new(Mutex::new(None));
+        let (l, f, c) = (latest.clone(), frames.clone(), cursor.clone());
         std::thread::spawn(move || {
-            if let Err(e) = run_stream(fd, node, l, f) {
+            if let Err(e) = run_stream(fd, node, l, f, c) {
                 eprintln!("pipewire: {e:#}");
             }
         });
-        Ok(Self { rd, session, node, logical, latest, frames })
+        Ok(Self { rd, session, node, logical, latest, frames, cursor, moved_to: Mutex::new((-1.0, -1.0)) })
     }
 
     pub async fn move_to(&self, x: f64, y: f64) -> Result<()> {
+        *self.moved_to.lock().unwrap() = (x, y);
         Ok(self.rd.notify_pointer_motion_absolute(&self.session, self.node, x, y, Default::default()).await?)
+    }
+
+    /// Kill switch: did the user put the pointer in a screen corner (and not us)?
+    /// ponytail: assumes scale 1 (stream pixels == logical pixels), as measured in question 1.
+    pub fn in_corner(&self) -> bool {
+        let Some((x, y)) = *self.cursor.lock().unwrap() else { return false };
+        let (w, h) = self.logical;
+        let near = |v: i32, max: i32| v <= 5 || v >= max - 6;
+        let (mx, my) = *self.moved_to.lock().unwrap();
+        // GNOME reports positions a few pixels off ours (and late), so "ours" is generous.
+        let ours = (mx - x as f64).abs() < 20.0 && (my - y as f64).abs() < 20.0;
+        near(x, w) && near(y, h) && !ours
+    }
+
+    /// Press and release one X keysym.
+    pub async fn key(&self, keysym: i32, state: KeyState) -> Result<()> {
+        Ok(self.rd.notify_keyboard_keysym(&self.session, keysym, state, Default::default()).await?)
+    }
+
+    /// A key combination such as `ctrl+l` or `Return`: press in order, release in reverse.
+    pub async fn press(&self, keysyms: &[i32]) -> Result<()> {
+        for k in keysyms {
+            self.key(*k, KeyState::Pressed).await?;
+        }
+        for k in keysyms.iter().rev() {
+            self.key(*k, KeyState::Released).await?;
+        }
+        Ok(())
+    }
+
+    /// Type text one character at a time (the compositor picks keycodes and Shift).
+    pub async fn type_text(&self, text: &str) -> Result<()> {
+        for c in text.chars() {
+            self.press(&[char_keysym(c)]).await?;
+        }
+        Ok(())
+    }
+
+    /// Scroll by mouse-wheel steps; positive is down.
+    pub async fn scroll(&self, steps: i32) -> Result<()> {
+        Ok(self.rd.notify_pointer_axis_discrete(&self.session, Axis::Vertical, steps, Default::default()).await?)
     }
 
     pub async fn click(&self, x: f64, y: f64) -> Result<()> {
@@ -138,7 +186,45 @@ impl Desktop {
     }
 }
 
-fn run_stream(fd: OwnedFd, node: u32, latest: Latest, frames: Arc<Mutex<u64>>) -> Result<()> {
+/// X keysym for a character: Latin-1 maps directly, everything else is 0x01000000 + code point.
+pub fn char_keysym(c: char) -> i32 {
+    match c {
+        '\n' => 0xff0d,
+        '\t' => 0xff09,
+        ' '..='~' | '\u{a0}'..='\u{ff}' => c as i32,
+        _ => 0x0100_0000 + c as i32,
+    }
+}
+
+/// Keysym for a key name the model or the user says: "enter", "ctrl", "f5", "a"...
+pub fn named_keysym(name: &str) -> Option<i32> {
+    let n = name.trim().to_lowercase();
+    Some(match n.as_str() {
+        "enter" | "return" => 0xff0d,
+        "tab" => 0xff09,
+        "esc" | "escape" => 0xff1b,
+        "backspace" => 0xff08,
+        "delete" | "del" => 0xffff,
+        "space" => 0x20,
+        "up" => 0xff52,
+        "down" => 0xff54,
+        "left" => 0xff51,
+        "right" => 0xff53,
+        "home" => 0xff50,
+        "end" => 0xff57,
+        "pageup" | "page_up" => 0xff55,
+        "pagedown" | "page_down" => 0xff56,
+        "ctrl" | "control" => 0xffe3,
+        "shift" => 0xffe1,
+        "alt" => 0xffe9,
+        "super" | "meta" | "win" | "cmd" => 0xffeb,
+        f if f.len() > 1 && f.starts_with('f') && f[1..].parse::<i32>().is_ok_and(|k| (1..=12).contains(&k)) => 0xffbe + f[1..].parse::<i32>().unwrap() - 1,
+        c if c.chars().count() == 1 => char_keysym(c.chars().next().unwrap()),
+        _ => return None,
+    })
+}
+
+fn run_stream(fd: OwnedFd, node: u32, latest: Latest, frames: Arc<Mutex<u64>>, cursor: Cursor) -> Result<()> {
     pw::init();
     let mainloop = pw::main_loop::MainLoopRc::new(None)?;
     let context = pw::context::ContextRc::new(&mainloop, None)?;
@@ -155,16 +241,27 @@ fn run_stream(fd: OwnedFd, node: u32, latest: Latest, frames: Arc<Mutex<u64>>) -
 
     let _listener = stream
         .add_local_listener_with_user_data(spa::param::video::VideoInfoRaw::default())
-        .param_changed(|_, info, id, param| {
+        .param_changed(|stream, info, id, param| {
             if let Some(param) = param {
                 if id == spa::param::ParamType::Format.as_raw() {
                     let _ = info.parse(param);
+                    // Ask for cursor metadata (used only when the session's cursor mode is METADATA).
+                    if let Ok(bytes) = cursor_meta_param() {
+                        if let Some(pod) = spa::pod::Pod::from_bytes(&bytes) {
+                            let _ = stream.update_params(&mut [pod]);
+                        }
+                    }
                 }
             }
         })
         .process(move |stream, info| {
             let Some(mut buffer) = stream.dequeue_buffer() else { return };
             let at = Instant::now();
+            if let Some(c) = buffer.find_meta::<spa::buffer::meta::MetaCursor>() {
+                if c.id() != 0 {
+                    *cursor.lock().unwrap() = Some((c.position().x, c.position().y));
+                }
+            }
             let datas = buffer.datas_mut();
             let Some(d) = datas.first_mut() else { return };
             let (w, h) = (info.size().width, info.size().height);
@@ -227,11 +324,45 @@ fn run_stream(fd: OwnedFd, node: u32, latest: Latest, frames: Arc<Mutex<u64>>) -
     Ok(())
 }
 
+/// A ParamMeta pod asking for SPA_META_Cursor with room for a 64x64 cursor bitmap.
+fn cursor_meta_param() -> Result<Vec<u8>> {
+    use spa::sys;
+    let size = |side: usize| (std::mem::size_of::<sys::spa_meta_cursor>() + std::mem::size_of::<sys::spa_meta_bitmap>() + side * side * 4) as i32;
+    let obj = spa::pod::Object {
+        type_: spa::utils::SpaTypes::ObjectParamMeta.as_raw(),
+        id: spa::param::ParamType::Meta.as_raw(),
+        properties: vec![
+            spa::pod::Property::new(sys::SPA_PARAM_META_type, spa::pod::Value::Id(spa::utils::Id(sys::SPA_META_Cursor))),
+            spa::pod::Property::new(sys::SPA_PARAM_META_size, spa::pod::Value::Choice(spa::pod::ChoiceValue::Int(spa::utils::Choice(
+                    spa::utils::ChoiceFlags::empty(),
+                    spa::utils::ChoiceEnum::Range { default: size(64), min: size(1), max: size(1024) },
+                )))),
+        ],
+    };
+    Ok(spa::pod::serialize::PodSerializer::serialize(std::io::Cursor::new(Vec::new()), &spa::pod::Value::Object(obj))
+        .map_err(|e| anyhow!("pod: {e:?}"))?
+        .0
+        .into_inner())
+}
+
 /// `portal [--move] [--click X Y]`: open the session, report frame timing, save one frame,
 /// optionally move the pointer (harmless) or click at logical X Y.
 pub async fn selftest(args: &[String]) -> Result<()> {
+    if args.first().is_some_and(|a| a == "--cursor") {
+        // Kill-switch check: does cursor metadata report where the pointer is?
+        let d = Desktop::open(CursorMode::METADATA).await?;
+        d.wait_frame(Duration::from_secs(5)).await?;
+        for (x, y) in [(300.0, 200.0), (900.0, 500.0), (5.0, 5.0)] {
+            d.move_to(x, y).await?;
+            tokio::time::sleep(Duration::from_millis(150)).await;
+            let seen = *d.cursor.lock().unwrap();
+            println!("moved to {x},{y} -> metadata says {seen:?}; in_corner (our own move, so false) = {}", d.in_corner());
+        }
+        d.move_to(900.0, 500.0).await?;
+        return Ok(());
+    }
     let t0 = Instant::now();
-    let d = Desktop::open().await.context("portal session (approve the GNOME dialog the first time)")?;
+    let d = Desktop::open(CursorMode::EMBEDDED).await.context("portal session (approve the GNOME dialog the first time)")?;
     println!("session started in {:?}; stream node {} logical size {:?}", t0.elapsed(), d.node, d.logical);
 
     let t1 = Instant::now();

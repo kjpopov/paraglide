@@ -51,7 +51,7 @@ pub async fn run(args: &[String]) -> Result<()> {
     // Warm every connection once (not timed).
     client.jev(JEV, "warm up", json!({"q": {"type": "noul", "instructions": "Is this a test?"}})).await?;
     for l in &llms {
-        client.chat_stream(l, PLANNER, "Elements:\n#1 button \"OK\"\nUser request: press ok", None).await?;
+        client.chat_stream(l, PLANNER, "Elements:\n#1 button \"OK\"\nUser request: press ok", None, None).await?;
     }
 
     // rows[approach][llm] = (correct, total, latencies ms, llm calls)
@@ -86,7 +86,7 @@ pub async fn run(args: &[String]) -> Result<()> {
             let greedy_pick: Option<u32> = p2["target"]["choice"].as_str().and_then(|s| s.parse().ok());
 
             for (li, l) in llms.iter().enumerate() {
-                let plan = client.chat_stream(l, PLANNER, &format!("Elements:\n{list}User request: {req}"), None).await?;
+                let plan = client.chat_stream(l, PLANNER, &format!("Elements:\n{list}User request: {req}"), None, None).await?;
                 let (t_llm, llm_out) = (ms(plan.first_line), Outcome::Plan(first_target(&plan.text)));
                 let (tr, tp, tg) = (ms(t_route), ms(t_pick), ms(t_greedy));
                 let results = [
