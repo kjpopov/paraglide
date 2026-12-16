@@ -339,5 +339,40 @@
   "want": {
    "kind": "look"
   }
+ },
+ {
+  "said": "Book on Chrome.",
+  "context": "- \"Now can you book a flight ticket for me? I want to go to Delhi.\": done (search \"flights to Delhi\")\n- \"Maybe you can go to sky scanner.\": interrupted",
+  "want": {
+   "open_has": "chrome",
+   "look_has": "delhi"
+  }
+ },
+ {
+  "said": "Now, open your code for me.",
+  "want": {
+   "open_has": "code",
+   "kind": "do"
+  }
+ },
+ {
+  "said": "Open VS Gold.",
+  "want": {
+   "open_has": "vs code"
+  }
+ },
+ {
+  "said": "Close all of the vscore windows.",
+  "context": "- \"Open VS Code.\": done (open \"VS Code\")",
+  "want": {
+   "look_has": "code"
+  }
+ },
+ {
+  "said": "Make it for next Friday.",
+  "context": "- \"Find flights to Mumbai on Skyscanner.\": done (Searched flights from Bengaluru to Mumbai)",
+  "want": {
+   "look_has": "friday"
+  }
  }
 ]

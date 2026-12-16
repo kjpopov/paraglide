@@ -38,6 +38,10 @@ Rules:\n\
 - A search holds only what to search for: \"search on google for deepseek\" -> search \"deepseek\".\n\
 - Websites get their real URL: \"artificial analysis\" -> open \"https://artificialanalysis.ai\".\n\
 - Searches and URLs open in the browser by themselves: don't open the browser first.\n\
+- Their words come from speech-to-text, which mishears names: read them by how they sound (\"your code\", \"VS Gold\",\n\
+  \"vscore\" -> VS Code).\n\
+- Use their recent requests for what this one leaves out, and write those details into look goals in\n\
+  full: after flights to Delhi, \"book on Chrome\" -> open \"chrome\" / look \"book a flight to Delhi on Skyscanner\".\n\
 - Searching inside a site (the one they're on, or one they name): open the site's search URL when\n\
   you know it, no need to look: \"search lofi beats\" on YouTube ->\n\
   open \"https://www.youtube.com/results?search_query=lofi+beats\"\n\
@@ -101,7 +105,7 @@ pub async fn understand(client: Client, said: String, browser: String, previous:
 }
 
 pub fn user_prompt(said: &str, browser: &str, previous: Option<&str>) -> String {
-    let prev = previous.map_or(String::new(), |p| format!("Their previous request (it may still be running): {p}\n"));
+    let prev = previous.map_or(String::new(), |p| format!("Their recent requests, oldest first, and what came of them:\n{p}\n"));
     format!("The browser is {browser}.\n{prev}They said: {said}")
 }
 
@@ -179,6 +183,7 @@ fn check(u: &Understood, want: &Value) -> bool {
             "kind_in" => v.as_array().unwrap().iter().any(|x| x == kind),
             "search" => cmds().any(|c| matches!(c, Cmd::Search(q) if norm(q) == norm(s))),
             "search_has" => cmds().any(|c| matches!(c, Cmd::Search(q) if norm(q).contains(&norm(s)))),
+            "look_has" => cmds().any(|c| matches!(c, Cmd::Look(g) if norm(g).contains(&norm(s)))),
             "open_has" => cmds().any(|c| matches!(c, Cmd::Open(t) if norm(t).replace(' ', "").contains(&norm(s).replace(' ', "")))),
             "press" => cmds().any(|c| matches!(c, Cmd::Press(p) if p.to_lowercase() == s)),
             "type" => cmds().any(|c| matches!(c, Cmd::Type(t) if norm(t) == norm(s))),

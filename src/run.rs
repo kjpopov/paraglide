@@ -476,6 +476,8 @@ done \"short summary\"   (only when the screenshot shows the request is complete
 Rules:\n\
 - Look before acting: act only on what this screenshot shows. If the app you need is not in front, open or switch to it first. \
 Never type into a terminal unless the user asked for it. Ignore the small window titled Paraglide: that is you.\n\
+- The request was spoken, and speech-to-text mishears names: if no element matches the words, pick the one that sounds closest \
+(\"model the commander\" on a page with a Model Recommender card means Model Recommender).\n\
 - The web browser here is {browser}. To find information, type the search words (not a website address) into the browser's \
 address bar and press enter: the results page usually shows the answer. Go to a website only when the user names it.\n\
 - Write only the steps you can take on this screen. After a click that opens or changes something, stop: you will get a new screenshot.\n\
@@ -506,7 +508,9 @@ struct Ctx<'a> {
     session: String,
     /// The request being handled (for the messaging check), and the one before (context for understanding).
     request: String,
-    last: Option<String>,
+    /// The last few requests and what came of them, oldest first: what "it", "there" and
+    /// "book on Chrome" refer to.
+    recent: VecDeque<String>,
     /// A background check of the last "done": (episode id, request, Jev's answer).
     check: Option<(u64, String, tokio::task::JoinHandle<Result<(bool, Duration)>>)>,
     /// Speech heard while a request runs, already being understood, oldest first.
@@ -566,13 +570,19 @@ impl Ctx<'_> {
         Ok((if noise { String::new() } else { raw.clone() }, raw, dt))
     }
 
+    fn context(&self) -> Option<String> {
+        (!self.recent.is_empty()).then(|| self.recent.iter().map(|r| format!("- {r}")).collect::<Vec<_>>().join("\n"))
+    }
+
     /// Speech or typing while a request runs waits its turn. New speech is transcribed and
     /// understood at once, so it is ready when its turn comes (and `stop_asked` can see a "stop").
     fn intake(&mut self, client: &Client, event: Event) {
         match event {
             Event::Spoken { id, audio, ended } if id != self.utt => match self.hear(&audio) {
                 Ok((text, raw, stt)) if !text.is_empty() => {
-                    let (c, t, b, prev) = (client.clone(), text.clone(), self.browser.clone(), Some(self.request.clone()));
+                    let running = format!("- \"{}\": still running", self.request);
+                    let prev = Some(self.context().map_or(running.clone(), |c| format!("{c}\n{running}")));
+                    let (c, t, b) = (client.clone(), text.clone(), self.browser.clone());
                     let task = Some(tokio::spawn(crate::understand::understand(c, t, b, prev)));
                     self.ahead.push(Ahead { id, task, understood: None, acted: false });
                     self.pending.push_back(Event::Heard { id, text, raw, audio, ended, stt });
@@ -741,7 +751,8 @@ async fn agent(cx: &mut Ctx<'_>, client: &Client, spec: &Spec, said: &str, t0: I
         let shot = cx.log.save(format!("{:03}-turn{turn}.jpg", cx.req), &jpeg);
         let done_so_far = if history.is_empty() { String::new() } else { format!("\nAlready done:\n{}", history.join("\n")) };
         cx.turns = turn as u32;
-        let user = format!("Request: {said}{done_so_far}{}", cx.memory.hints(said));
+        let earlier = cx.context().map_or(String::new(), |c| format!("\nTheir earlier requests (oldest first), for what this one leaves out:\n{c}"));
+        let user = format!("Request: {said}{earlier}{done_so_far}{}", cx.memory.hints(said));
         let (tx, mut rx) = unbounded_channel();
         let t_turn = Instant::now();
         let system = system_prompt(spec.coords, w, h, &cx.browser);
@@ -974,7 +985,7 @@ pub async fn run(args: &[String]) -> Result<()> {
         turns: 0,
         session,
         request: String::new(),
-        last: None,
+        recent: VecDeque::new(),
         check: None,
         ahead: Vec::new(),
         allow_all: false,
@@ -1058,7 +1069,7 @@ pub async fn run(args: &[String]) -> Result<()> {
                     }
                 }
                 if talk.task.is_none() && talk.done.as_ref().is_none_or(|(t, _)| !same_text(t, &text)) {
-                    let (c, t, b, l) = (client.clone(), text.clone(), cx.browser.clone(), cx.last.clone());
+                    let (c, t, b, l) = (client.clone(), text.clone(), cx.browser.clone(), cx.context());
                     talk.task = Some((text.clone(), tokio::spawn(crate::understand::understand(c, t, b, l))));
                 }
             }
@@ -1114,7 +1125,7 @@ pub async fn run(args: &[String]) -> Result<()> {
                 let early = ready.is_some();
                 let u = match ready {
                     Some(u) => u,
-                    None => match crate::understand::understand(client.clone(), said.clone(), cx.browser.clone(), cx.last.clone()).await {
+                    None => match crate::understand::understand(client.clone(), said.clone(), cx.browser.clone(), cx.context()).await {
                         Ok(u) => u,
                         Err(e) => {
                             println!("  could not understand it: {e:#}");
@@ -1238,7 +1249,7 @@ async fn handle(cx: &mut Ctx<'_>, client: &Client, spec: &Spec, said: &str, unde
     let u = match (&replay, understood) {
         (Some(_), _) => Understood::default(),
         (None, Some(u)) => u,
-        (None, None) => match crate::understand::understand(client.clone(), said.to_string(), cx.browser.clone(), cx.last.clone()).await {
+        (None, None) => match crate::understand::understand(client.clone(), said.to_string(), cx.browser.clone(), cx.context()).await {
             Ok(u) => {
                 cx.log.event(cx.req, "understood", json!({"text": said, "reply": u.raw, "wait_ms": t0.elapsed().as_millis() as u64}));
                 u
@@ -1285,7 +1296,11 @@ async fn handle(cx: &mut Ctx<'_>, client: &Client, spec: &Spec, said: &str, unde
     let total_ms = t0.elapsed().as_millis() as u64;
     cx.log.event(cx.req, "end", json!({"request": said, "route": route, "how": how, "summary": summary, "total_ms": total_ms, "steps": cx.steps}));
     // Only live runs teach anything (in dry-run nothing happened on screen).
-    cx.last = Some(said.to_string());
+    let outcome = if summary.is_empty() { cx.steps.join("; ") } else { summary.clone() };
+    cx.recent.push_back(format!("\"{said}\": {how}{}", if outcome.is_empty() { String::new() } else { format!(" ({outcome})") }));
+    if cx.recent.len() > 4 {
+        cx.recent.pop_front();
+    }
     if cx.live {
         let id = unix_ms();
         // A second look at the screen, in the background: a wrong "done" must not teach the loop.
