@@ -59,7 +59,10 @@ pub fn main(args: Vec<String>) -> anyhow::Result<()> {
     // what it hears and does. It never takes focus and clicks go through it.
     let (hud_size, ask_size) = (LogicalSize::new(500.0, 96.0), LogicalSize::new(500.0, 200.0));
     let hud = {
+        #[cfg(target_os = "linux")]
         use tao::platform::unix::WindowBuilderExtUnix;
+        #[cfg(windows)]
+        use tao::platform::windows::WindowBuilderExtWindows;
         WindowBuilder::new()
             .with_title("Paraglide overlay")
             .with_inner_size(hud_size)

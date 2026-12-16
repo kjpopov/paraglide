@@ -8,12 +8,10 @@ publish = false
 
 [dependencies]
 anyhow = "1.0.105"
-ashpd = { version = "0.14.3", features = ["remote_desktop", "screencast", "global_shortcuts", "tokio"] }
 base64 = "0.23.1"
 dotenvy = "0.15.7"
 hound = "3.5.1"
 image = { version = "0.25.10", default-features = false, features = ["jpeg", "png"] }
-pipewire = "0.10.1"
 reqwest = { version = "0.13.5", default-features = false, features = ["rustls", "json", "http2", "multipart"] }
 serde = { version = "1.0.230", features = ["derive"] }
 serde_json = "1.0.157"
@@ -31,3 +29,11 @@ gpu = ["whisper-rs/vulkan"]
 [target.'cfg(target_os = "linux")'.dependencies]
 # Already used by tao; picks XWayland for the window so the live overlay can stay on top.
 gdk = "0.19"
+ashpd = { version = "0.14.3", features = ["remote_desktop", "screencast", "global_shortcuts", "tokio"] }
+pipewire = "0.10.1"
+
+[target.'cfg(windows)'.dependencies]
+# Screen frames, pointer and keys, microphone.
+xcap = "0.10.1"
+enigo = "0.6.1"
+cpal = "0.18.2"

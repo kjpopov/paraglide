@@ -13,7 +13,6 @@ use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use anyhow::{bail, Context, Result};
-use ashpd::desktop::screencast::CursorMode;
 use serde_json::{json, Value};
 use silero_vad_crs::SileroVad;
 use tokio::sync::mpsc::{unbounded_channel, UnboundedReceiver, UnboundedSender};
@@ -23,7 +22,7 @@ use crate::stt::{wav_bytes, Local};
 use crate::llm::{Client, Coords, Spec};
 use crate::memory::{reward_for, Episode, Memory};
 use crate::understand::Understood;
-use crate::portal::{named_keysym, state_dir, Desktop};
+use crate::desktop::{named_keysym, state_dir, Desktop};
 
 const RATE: usize = 16_000;
 const CHUNK: usize = 512; // Silero's 32 ms window
@@ -128,10 +127,61 @@ fn keysyms(combo: &str) -> Option<Vec<i32>> {
 
 enum Target {
     Url(String),
-    App(String), // desktop file id for gtk-launch
+    App(String), // desktop file id for gtk-launch; on Windows the Start menu shortcut's path
+}
+
+/// Open a URL or start an app, without waiting for it.
+fn launch(t: &Target) -> Result<()> {
+    #[cfg(target_os = "linux")]
+    let mut c = match t {
+        Target::Url(u) => Command::new("xdg-open").arg(u).spawn()?,
+        Target::App(id) => Command::new("gtk-launch").arg(id).stdout(Stdio::null()).stderr(Stdio::null()).spawn()?,
+    };
+    // No shell, so a URL's & stays part of the URL.
+    #[cfg(windows)]
+    let mut c = match t {
+        Target::Url(u) => Command::new("rundll32").args(["url.dll,FileProtocolHandler", u]).spawn()?,
+        Target::App(lnk) => Command::new("explorer").arg(lnk).spawn()?,
+    };
+    std::thread::spawn(move || c.wait());
+    Ok(())
+}
+
+/// Installed apps as (Start menu shortcut path, lowercase name), read once.
+#[cfg(windows)]
+fn apps() -> &'static [(String, String)] {
+    static APPS: std::sync::OnceLock<Vec<(String, String)>> = std::sync::OnceLock::new();
+    APPS.get_or_init(|| {
+        fn walk(dir: &Path, out: &mut Vec<(String, String)>) {
+            let Ok(entries) = std::fs::read_dir(dir) else { return };
+            for p in entries.flatten().map(|e| e.path()) {
+                if p.is_dir() {
+                    walk(&p, out);
+                } else if p.extension().is_some_and(|x| x.eq_ignore_ascii_case("lnk")) {
+                    let name = p.file_stem().unwrap_or_default().to_string_lossy().to_lowercase();
+                    if !name.contains("uninstall") {
+                        out.push((p.to_string_lossy().to_string(), name));
+                    }
+                }
+            }
+        }
+        let mut out = Vec::new();
+        for var in ["APPDATA", "ProgramData"] {
+            if let Ok(base) = std::env::var(var) {
+                walk(&Path::new(&base).join(r"Microsoft\Windows\Start Menu\Programs"), &mut out);
+            }
+        }
+        out
+    })
+}
+
+#[cfg(windows)]
+fn default_browser() -> Option<(String, String)> {
+    None
 }
 
 /// Installed apps as (desktop file id, lowercase name), read once.
+#[cfg(target_os = "linux")]
 fn apps() -> &'static [(String, String)] {
     static APPS: std::sync::OnceLock<Vec<(String, String)>> = std::sync::OnceLock::new();
     APPS.get_or_init(|| {
@@ -162,6 +212,7 @@ fn apps() -> &'static [(String, String)] {
 }
 
 /// The default web browser as (desktop file id, name), from xdg-settings.
+#[cfg(target_os = "linux")]
 fn default_browser() -> Option<(String, String)> {
     let out = Command::new("xdg-settings").args(["get", "default-web-browser"]).output().ok()?;
     let id = String::from_utf8_lossy(&out.stdout).trim().trim_end_matches(".desktop").to_string();
@@ -177,7 +228,7 @@ fn open_target(what: &str) -> Option<Target> {
     }
     let w = w.strip_prefix("the ").unwrap_or(&w);
     if matches!(w, "browser" | "web browser" | "internet" | "a browser") {
-        return default_browser().map(|(id, _)| Target::App(id));
+        return Some(default_browser().map_or(Target::Url("https://www.google.com".into()), |(id, _)| Target::App(id)));
     }
     if let Some((id, _)) = apps().iter().find(|(id, name)| {
         let id = id.to_lowercase();
@@ -224,7 +275,7 @@ enum Event {
 
 /// Always-open mic: pw-record -> Silero VAD in 32 ms chunks -> one `Event::Spoken` per utterance.
 /// The mic never closes, so a Bluetooth headset never sleeps and the first word is never lost.
-struct Listener(Child, Arc<AtomicBool>);
+struct Listener(Option<Child>, Arc<AtomicBool>);
 
 impl Listener {
     /// Has the mic delivered any real sound yet? (A missing or muted mic sends silence or exact zeros.)
@@ -234,19 +285,30 @@ impl Listener {
 
     fn start(tx: UnboundedSender<Event>) -> Result<Self> {
         // For tests: PARAGLIDE_MIC_WAV=file.wav plays a 16 kHz mono recording in real time instead of the mic.
-        let mut child = match std::env::var("PARAGLIDE_MIC_WAV") {
-            Ok(wav) => Command::new("sh")
-                .args(["-c", "ffmpeg -loglevel error -re -i \"$0\" -af apad=pad_dur=3 -f s16le -ar 16000 -ac 1 -", &wav])
-                .stdout(Stdio::piped())
-                .spawn()?,
-            Err(_) => Command::new("pw-record")
-                .args(["--raw", "--rate", "16000", "--channels", "1", "--format", "s16", "-"])
-                .stdout(Stdio::piped())
-                .stderr(Stdio::null())
-                .spawn()
-                .context("pw-record (PipeWire) is needed for the microphone")?,
+        let cmd = match std::env::var("PARAGLIDE_MIC_WAV") {
+            Ok(wav) => Some(Command::new("ffmpeg").args(["-loglevel", "error", "-re", "-i", &wav, "-af", "apad=pad_dur=3", "-f", "s16le", "-ar", "16000", "-ac", "1", "-"]).stdout(Stdio::piped()).spawn()?),
+            #[cfg(target_os = "linux")]
+            Err(_) => Some(
+                Command::new("pw-record")
+                    .args(["--raw", "--rate", "16000", "--channels", "1", "--format", "s16", "-"])
+                    .stdout(Stdio::piped())
+                    .stderr(Stdio::null())
+                    .spawn()
+                    .context("pw-record (PipeWire) is needed for the microphone")?,
+            ),
+            #[cfg(windows)]
+            Err(_) => None,
         };
-        let mut out = child.stdout.take().unwrap();
+        let (child, mut out): (Option<Child>, Box<dyn Read + Send>) = match cmd {
+            Some(mut c) => {
+                let o = c.stdout.take().unwrap();
+                (Some(c), Box::new(o))
+            }
+            #[cfg(windows)]
+            None => (None, Box::new(crate::windows::mic()?)),
+            #[cfg(not(windows))]
+            None => unreachable!(),
+        };
         let signal = Arc::new(AtomicBool::new(false));
         let sig = signal.clone();
         std::thread::spawn(move || {
@@ -316,7 +378,9 @@ impl Listener {
 
 impl Drop for Listener {
     fn drop(&mut self) {
-        let _ = self.0.kill();
+        if let Some(c) = &mut self.0 {
+            let _ = c.kill();
+        }
     }
 }
 
@@ -650,16 +714,9 @@ impl Ctx<'_> {
             Cmd::Press(k) => d.press(&keysyms(k).with_context(|| format!("unknown key {k}"))?).await?,
             Cmd::Scroll(n) => d.scroll(*n).await?,
             Cmd::Open(what) => {
-                let mut c = match open_target(what).with_context(|| format!("no app or website called {what:?}"))? {
-                    Target::Url(u) => Command::new("xdg-open").arg(u).spawn()?,
-                    Target::App(id) => Command::new("gtk-launch").arg(id).stdout(Stdio::null()).stderr(Stdio::null()).spawn()?,
-                };
-                std::thread::spawn(move || c.wait());
+                launch(&open_target(what).with_context(|| format!("no app or website called {what:?}"))?)?;
             }
-            Cmd::Search(q) => {
-                let mut c = Command::new("xdg-open").arg(google_url(q)).spawn()?;
-                std::thread::spawn(move || c.wait());
-            }
+            Cmd::Search(q) => launch(&Target::Url(google_url(q)))?,
             Cmd::Done(_) | Cmd::Look(_) => {}
         }
         Ok(())
@@ -843,7 +900,7 @@ pub async fn run(args: &[String]) -> Result<()> {
     stt.prompt = Some("Open Chrome. Search for the latest DeepSeek model. Go to GitHub dot com. Open Brave. Scroll down. Press enter.".into());
     stt.transcribe(&vec![0.0; RATE])?;
     println!("speech-to-text: local whisper {whisper} ({}), loaded in {}", if cfg!(feature = "gpu") { "GPU" } else { "CPU" }, ms(t));
-    let d = Desktop::open(CursorMode::METADATA).await.context("portal session (approve the GNOME dialog the first time)")?;
+    let d = Desktop::start().await?;
     d.wait_frame(Duration::from_secs(5)).await?;
     let client = Client::new()?;
     let t = Instant::now();
@@ -872,6 +929,9 @@ pub async fn run(args: &[String]) -> Result<()> {
         }
     });
     // Mic check: a Bluetooth headset sends zeros for ~1.5 s while it wakes, so allow 3 s.
+    #[cfg(windows)]
+    let mic = "default microphone".to_string();
+    #[cfg(target_os = "linux")]
     let mic = Command::new("pactl").arg("get-default-source").output().map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string()).unwrap_or_default();
     let t = Instant::now();
     while !listener.hears_signal() && t.elapsed() < Duration::from_secs(3) {

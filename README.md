@@ -22,17 +22,36 @@ you're still talking. Simple commands run about **1 s after you stop talking**. 
 the screen goes to a screenshot agent that looks, acts and checks.
 
 It's an open alternative to voice computer-use agents like OpenAI's Skydive, and isn't
-affiliated with OpenAI. Linux first (GNOME on Wayland), then Windows, then macOS.
+affiliated with OpenAI. Linux first (GNOME on Wayland), Windows as a preview, macOS later.
 
 **Status: early (v0.1).** Every design choice is backed by a measurement in
 [bench/RESULTS.md](bench/RESULTS.md).
 
-## Try it (Linux, GNOME on Wayland)
+## Download
+
+Builds for Linux and Windows are on the [releases page](https://github.com/priyanshusaini105/Paraglide/releases).
+Unpack one, then in that folder:
+
+1. Download the speech model into `models/`:
+   [ggml-small.bin](https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-small.bin) (466 MB).
+2. Copy `.env.example` to `.env` and fill in your [OpenRouter](https://openrouter.ai) key.
+3. Run `paraglide` (or `paraglide.exe`): the window opens in dry run. `paraglide ui --live`
+   really clicks and types.
+
+- **Linux** (GNOME on Wayland) needs PipeWire, WebKitGTK 4.1 and a Vulkan GPU driver.
+  Built on Ubuntu 24.04.
+- **Windows 10/11 is a preview:** it builds and its parts are in place (screen capture, mouse
+  and keys through SendInput, the default microphone), but it hasn't been tried on a real
+  Windows desktop yet. It needs a GPU driver with Vulkan (any current NVIDIA, AMD or Intel
+  driver) and the WebView2 runtime (part of Windows 11). Reports welcome.
+
+## Build from source (Linux, GNOME on Wayland)
 
 Needs Rust, PipeWire, WebKitGTK 4.1, a Vulkan GPU driver (for local speech-to-text), and an
 [OpenRouter](https://openrouter.ai) key.
 
 ```sh
+git clone https://github.com/priyanshusaini105/Paraglide && cd Paraglide
 cp .env.example .env                      # then fill in OPENROUTER_API_KEY
 curl -L -o models/ggml-small.bin https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-small.bin
 cargo run --release -- ui                 # the window, dry-run: shows what it would do
@@ -88,7 +107,7 @@ and -0.5 when you interrupt it. Repeating a request within 15 s marks the last t
 ## What it records
 
 Paraglide logs every request so it can be measured and improved. **The logs stay on your machine.**
-`~/.local/state/paraglide/logs/<session>/` holds three things: `events.jsonl` (what you said, the
+`~/.local/state/paraglide/logs/<session>/` (on Windows `%LOCALAPPDATA%\paraglide\logs\<session>\`) holds three things: `events.jsonl` (what you said, the
 model's replies, every action and timing), the audio of each request, and the screenshots sent to
 the model. `memory.jsonl` next to it holds the scored requests. Delete either at any time.
 
@@ -104,7 +123,9 @@ src/            the app
   run.rs          the agent: listen, understand, act, check, learn
   understand.rs   what you said -> commands (one fast model call)
   stt.rs          local speech-to-text (Whisper on the GPU)
+  desktop.rs      what every platform shares: frames, key names, where local data lives
   portal.rs       screen capture and input on Linux (xdg-desktop-portal + PipeWire)
+  windows.rs      screen capture, input and microphone on Windows (preview)
   llm.rs          model providers (OpenRouter, Groq, Cerebras, Gemini, Jev)
   memory.rs       scored past requests: hints and replay
   verify.rs       did it really finish? (Jev checks the screen)

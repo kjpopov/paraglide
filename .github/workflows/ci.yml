@@ -5,8 +5,7 @@ on:
   pull_request:
 
 jobs:
-  test:
-    # Linux-only for now (xdg-desktop-portal + PipeWire).
+  linux:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
@@ -19,4 +18,12 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
       # CPU build: CI runners have no Vulkan GPU.
+      - run: cargo test --release --no-default-features
+
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
       - run: cargo test --release --no-default-features

@@ -151,7 +151,7 @@ fn wer(truth: &str, heard: &str) -> f64 {
 pub fn stt_bench(args: &[String]) -> Result<()> {
     let model = args.first().map_or("small", String::as_str);
     let mut clips = Vec::new();
-    let logs = crate::portal::state_dir().join("logs");
+    let logs = crate::desktop::state_dir().join("logs");
     for dir in std::fs::read_dir(&logs)?.flatten() {
         for f in std::fs::read_dir(dir.path())?.flatten() {
             let path = f.path();

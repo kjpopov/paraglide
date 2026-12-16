@@ -8,8 +8,12 @@ mod stt;
 mod ui;
 mod understand;
 mod verify;
+mod desktop;
 mod llm;
+#[cfg(target_os = "linux")]
 mod portal;
+#[cfg(windows)]
+mod windows;
 
 use std::time::Duration;
 
@@ -22,11 +26,13 @@ async fn main() -> Result<()> {
     // Keys: environment first, then the nearest .env (searched upward), then the keyring.
     let _ = dotenvy::dotenv();
     let args: Vec<String> = std::env::args().skip(1).collect();
-    if args.first().map(String::as_str) == Some("ui") {
+    // No arguments (a double-click on the downloaded app): the window, in dry run.
+    if matches!(args.first().map(String::as_str), Some("ui") | None) {
         // The window takes this (main) thread; the agent gets its own runtime.
-        return tokio::task::block_in_place(|| ui::main(args[1..].to_vec()));
+        return tokio::task::block_in_place(|| ui::main(args.iter().skip(1).cloned().collect()));
     }
     match args.first().map(String::as_str) {
+        #[cfg(target_os = "linux")]
         Some("portal") => portal::selftest(&args[1..]).await,
         Some("accuracy") => accuracy::run(&args[1..]).await,
         Some("latency") => latency::run(&args[1..]).await,
