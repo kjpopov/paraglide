@@ -1,0 +1,42 @@
+{
+  "screens": {
+    "firefox": ["button \"Back\"", "button \"Forward\"", "button \"Reload\"", "text field \"Search or enter address\"", "button \"New Tab\"", "tab \"GitHub - Paraglide\" (selected)", "tab \"Weather\"", "button \"Bookmarks\"", "button \"Downloads\"", "button \"Extensions\"", "link \"Sign in\"", "link \"Pull requests\"", "link \"Issues\"", "text field \"Search GitHub\"", "button \"Code\"", "button \"Star\"", "button \"Fork\"", "link \"README.md\"", "link \"Settings\"", "button \"Close tab\""],
+    "files": ["button \"Back\"", "button \"Forward\"", "path bar \"Home / Projects\"", "button \"Search\"", "button \"View options\"", "button \"Main menu\"", "sidebar item \"Recent\"", "sidebar item \"Home\"", "sidebar item \"Documents\"", "sidebar item \"Downloads\"", "sidebar item \"Pictures\"", "sidebar item \"Music\"", "sidebar item \"Trash\"", "folder \"paraglide\"", "file \"report.pdf\"", "file \"notes.txt\"", "file \"budget.xlsx\"", "button \"Minimize\"", "button \"Maximize\"", "button \"Close\""],
+    "settings": ["text field \"Search settings\"", "sidebar item \"Wi-Fi\"", "sidebar item \"Network\"", "sidebar item \"Bluetooth\"", "sidebar item \"Displays\"", "sidebar item \"Sound\"", "sidebar item \"Power\"", "sidebar item \"Appearance\" (selected)", "sidebar item \"Notifications\"", "sidebar item \"Privacy & Security\"", "sidebar item \"Keyboard\"", "sidebar item \"Mouse & Touchpad\"", "sidebar item \"About\"", "radio button \"Default\" (checked)", "radio button \"Dark\"", "radio button \"Accent: Blue\" (checked)", "radio button \"Accent: Purple\"", "button \"Change background\"", "button \"Close\""]
+  },
+  "cases": [
+    {"screen": "firefox", "request": "go back", "kind": "single", "want": [1]},
+    {"screen": "firefox", "request": "reload the page", "kind": "single", "want": [3]},
+    {"screen": "firefox", "request": "open a new tab", "kind": "single", "want": [5]},
+    {"screen": "firefox", "request": "switch to the weather tab", "kind": "single", "want": [7]},
+    {"screen": "firefox", "request": "show my downloads", "kind": "single", "want": [9]},
+    {"screen": "firefox", "request": "star this repo", "kind": "single", "want": [16]},
+    {"screen": "firefox", "request": "close this tab", "kind": "single", "want": [20]},
+    {"screen": "firefox", "request": "open the pull requests", "kind": "single", "want": [12]},
+    {"screen": "firefox", "request": "search github for paraglide", "kind": "multi", "want": [14]},
+    {"screen": "firefox", "request": "go to youtube dot com", "kind": "multi", "want": [4]},
+    {"screen": "firefox", "request": "search the web for rust tutorials", "kind": "multi", "want": [4]},
+    {"screen": "firefox", "request": "fork this repo and then open its settings", "kind": "multi", "want": [17]},
+    {"screen": "files", "request": "open the trash", "kind": "single", "want": [13]},
+    {"screen": "files", "request": "show my pictures", "kind": "single", "want": [11]},
+    {"screen": "files", "request": "open report.pdf", "kind": "single", "want": [15]},
+    {"screen": "files", "request": "maximize the window", "kind": "single", "want": [19]},
+    {"screen": "files", "request": "go to documents", "kind": "single", "want": [9]},
+    {"screen": "files", "request": "close this window", "kind": "single", "want": [20]},
+    {"screen": "files", "request": "open the paraglide folder", "kind": "single", "want": [14]},
+    {"screen": "files", "request": "find all the pdf files", "kind": "multi", "want": [4]},
+    {"screen": "files", "request": "rename notes.txt to todo.txt", "kind": "multi", "want": [16]},
+    {"screen": "files", "request": "move budget.xlsx into documents", "kind": "multi", "want": [17]},
+    {"screen": "files", "request": "search for photos from last summer", "kind": "multi", "want": [4, 11]},
+    {"screen": "settings", "request": "turn on dark mode", "kind": "single", "want": [15]},
+    {"screen": "settings", "request": "open the bluetooth settings", "kind": "single", "want": [4]},
+    {"screen": "settings", "request": "show sound settings", "kind": "single", "want": [6]},
+    {"screen": "settings", "request": "make the accent color purple", "kind": "single", "want": [17]},
+    {"screen": "settings", "request": "close settings", "kind": "single", "want": [19]},
+    {"screen": "settings", "request": "check the keyboard settings", "kind": "single", "want": [11]},
+    {"screen": "settings", "request": "connect to my home wifi", "kind": "multi", "want": [2, 3]},
+    {"screen": "settings", "request": "turn off notifications for slack", "kind": "multi", "want": [9]},
+    {"screen": "settings", "request": "search settings for printers", "kind": "multi", "want": [1]},
+    {"screen": "settings", "request": "pair my new headphones", "kind": "multi", "want": [4]}
+  ]
+}

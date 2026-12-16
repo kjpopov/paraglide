@@ -89,6 +89,7 @@ pub struct Client {
 pub struct Streamed {
     pub first_token: Duration,
     pub first_line: Duration,
+    pub text: String,
 }
 
 pub struct Reply {
@@ -202,7 +203,7 @@ impl Client {
             }
         }
         let total = t.elapsed();
-        Ok(Streamed { first_token: first_token.unwrap_or(total), first_line: first_line.unwrap_or(total) })
+        Ok(Streamed { first_token: first_token.unwrap_or(total), first_line: first_line.unwrap_or(total), text })
     }
 
     /// Speech to text through an OpenAI-compatible /audio/transcriptions endpoint.
@@ -222,6 +223,14 @@ impl Client {
             .await?;
         let v: Value = resp.json().await?;
         Ok((v["text"].as_str().unwrap_or_default().trim().to_string(), t.elapsed()))
+    }
+
+    /// Any Jev request (text state): returns the `answers` object and the latency.
+    pub async fn jev(&self, model: &str, state: &str, questions: Value) -> Result<(Value, Duration)> {
+        let body = json!({"model": model, "state": state, "questions": questions});
+        let (resp, t) = self.post("jev", "decisions", |r| r.json(&body)).await?;
+        let v: Value = resp.json().await?;
+        Ok((v["answers"].clone(), t.elapsed()))
     }
 
     /// Jev `box` question: where is the described target? Returns its centre as fractions

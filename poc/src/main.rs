@@ -3,6 +3,7 @@
 
 mod accuracy;
 mod latency;
+mod routing;
 mod llm;
 mod portal;
 
@@ -17,6 +18,7 @@ async fn main() -> Result<()> {
         Some("portal") => portal::selftest(&args[1..]).await,
         Some("accuracy") => accuracy::run(&args[1..]).await,
         Some("latency") => latency::run(&args[1..]).await,
+        Some("routing") => routing::run(&args[1..]).await,
         Some("split") => latency::split(&args[1..]),
         Some("models") => {
             for id in llm::Client::new()?.models(args.get(1).map_or("groq", String::as_str)).await? {
@@ -24,6 +26,6 @@ async fn main() -> Result<()> {
             }
             Ok(())
         }
-        _ => bail!("usage: paraglide-poc portal [--click X Y] | accuracy vendor:model ... | latency [--stt a,b] [--planner a,b] [--endpoint MS] | split [take.wav] | models vendor"),
+        _ => bail!("usage: paraglide-poc portal [--click X Y] | accuracy vendor:model ... | latency [--stt a,b] [--planner a,b] [--endpoint MS] | split [take.wav] | routing [--llm a,b] [--repeats N] | models vendor"),
     }
 }
