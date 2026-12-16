@@ -68,11 +68,16 @@ pub struct Desktop {
     pub moved_to: Mutex<(f64, f64)>,
 }
 
-fn token_path() -> std::path::PathBuf {
+/// ~/.local/state/paraglide (or $XDG_STATE_HOME/paraglide): local data that never goes in git.
+pub fn state_dir() -> std::path::PathBuf {
     let base = std::env::var_os("XDG_STATE_HOME")
         .map(Into::into)
         .unwrap_or_else(|| std::path::PathBuf::from(std::env::var("HOME").unwrap()).join(".local/state"));
-    base.join("paraglide/portal-restore-token")
+    base.join("paraglide")
+}
+
+fn token_path() -> std::path::PathBuf {
+    state_dir().join("portal-restore-token")
 }
 
 impl Desktop {

@@ -1,23 +1,33 @@
 //! `poc run`: say something (or type it), and the computer does it.
-//! Push to talk (Enter, speak, Enter) -> local Whisper -> fast-path rules, else the screenshot
-//! agent -> risk check -> portal input. Move the mouse into a screen corner to stop.
+//! The mic is always listening: Silero VAD finds the end of each request (300 ms of silence) ->
+//! local Whisper -> fast-path rules, else the screenshot agent -> risk check -> portal input.
+//! Move the mouse into a screen corner to stop. Everything is logged locally (see `Log`).
 
-use std::io::{BufRead, Read};
-use std::path::Path;
+use std::collections::VecDeque;
+use std::fs::File;
+use std::io::{BufRead, Read, Write};
+use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
-use std::sync::{Arc, Mutex};
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use anyhow::{bail, Context, Result};
 use ashpd::desktop::screencast::CursorMode;
-use tokio::sync::mpsc::{unbounded_channel, UnboundedReceiver};
+use serde_json::{json, Value};
+use silero_vad_crs::SileroVad;
+use tokio::sync::mpsc::{unbounded_channel, UnboundedReceiver, UnboundedSender};
 
 use crate::accuracy::parse_point;
-use crate::latency::Local;
+use crate::latency::{wav_bytes, Local};
 use crate::llm::{Client, Coords, Spec};
-use crate::portal::{named_keysym, Desktop};
+use crate::portal::{named_keysym, state_dir, Desktop};
 
 const RATE: usize = 16_000;
+const CHUNK: usize = 512; // Silero's 32 ms window
+const END_SILENCE_MS: u32 = 300; // question 3: no request was cut off at 300 ms
+const MIN_SPEECH_MS: u32 = 250; // shorter blips (coughs, clicks) are not requests
+const MAX_SPEECH: usize = RATE * 15;
+/// What Whisper tends to invent from noise or silence.
+const HALLUCINATIONS: &[&str] = &["thank you", "thanks for watching", "thank you for watching", "you", "bye", "subtitles by"];
 const MAX_TURNS: usize = 5;
 const MAX_COMMANDS: usize = 6; // per turn
 const MAX_TIME: Duration = Duration::from_secs(60);
@@ -138,7 +148,8 @@ fn open_target(what: &str) -> Option<Target> {
             let Some(name) = body.lines().find_map(|l| l.strip_prefix("Name=")) else { continue };
             let name = name.to_lowercase();
             let id = p.file_stem()?.to_string_lossy().to_string();
-            if name == w {
+            let id_l = id.to_lowercase();
+            if name == w || id_l == w || id_l.ends_with(&format!(".{w}")) {
                 return Some(Target::App(id));
             }
             if partial.is_none() && name.split_whitespace().any(|n| n == w) {
@@ -160,15 +171,18 @@ fn is_risky(cmd: &Cmd, flagged: bool) -> bool {
     flagged || RISKY_WORDS.iter().any(|w| text.contains(w))
 }
 
-/// The microphone stays open (a Bluetooth headset takes ~1.5 s to wake). Push to talk just
-/// marks where the request starts and ends in the audio.
-struct Mic {
-    audio: Arc<Mutex<Vec<i16>>>,
-    child: Child,
+enum Event {
+    Typed(String),
+    /// One utterance cut out by the VAD. `ended` is when the speech stopped (before the silence wait).
+    Spoken { audio: Vec<f32>, ended: Instant },
 }
 
-impl Mic {
-    fn start() -> Result<Self> {
+/// Always-open mic: pw-record -> Silero VAD in 32 ms chunks -> one `Event::Spoken` per utterance.
+/// The mic never closes, so a Bluetooth headset never sleeps and the first word is never lost.
+struct Listener(Child);
+
+impl Listener {
+    fn start(tx: UnboundedSender<Event>) -> Result<Self> {
         let mut child = Command::new("pw-record")
             .args(["--raw", "--rate", "16000", "--channels", "1", "--format", "s16", "-"])
             .stdout(Stdio::piped())
@@ -176,41 +190,98 @@ impl Mic {
             .spawn()
             .context("pw-record (PipeWire) is needed for the microphone")?;
         let mut out = child.stdout.take().unwrap();
-        let audio = Arc::new(Mutex::new(Vec::new()));
-        let a = audio.clone();
         std::thread::spawn(move || {
-            let mut buf = [0u8; 3200];
+            let mut vad = match SileroVad::new() {
+                Ok(v) => v,
+                Err(e) => return eprintln!("voice detection failed to start: {e:?}"),
+            };
+            let (mut bytes, mut buf) = (Vec::new(), [0u8; 4096]);
+            let mut before: VecDeque<Vec<f32>> = VecDeque::new(); // the 320 ms before speech starts
+            let mut utterance: Vec<f32> = Vec::new();
+            let (mut speaking, mut speech_ms, mut quiet_ms) = (false, 0u32, 0u32);
             while let Ok(n) = out.read(&mut buf) {
                 if n == 0 {
                     break;
                 }
-                // ponytail: a dropped odd byte would misalign samples; pw-record writes whole samples.
-                let mut a = a.lock().unwrap();
-                a.extend(buf[..n].chunks_exact(2).map(|b| i16::from_le_bytes([b[0], b[1]])));
-                if a.len() > RATE * 120 {
-                    a.drain(..RATE * 60); // ponytail: requests longer than 1 minute lose their start
+                bytes.extend_from_slice(&buf[..n]);
+                while bytes.len() >= CHUNK * 2 {
+                    let chunk: Vec<f32> =
+                        bytes.drain(..CHUNK * 2).collect::<Vec<u8>>().chunks_exact(2).map(|b| i16::from_le_bytes([b[0], b[1]]) as f32 / 32768.0).collect();
+                    let Ok(p) = vad.forward_chunk(&chunk) else { continue };
+                    if !speaking {
+                        before.push_back(chunk);
+                        if before.len() > 10 {
+                            before.pop_front();
+                        }
+                        if p > 0.5 {
+                            (speaking, speech_ms, quiet_ms) = (true, 32, 0);
+                            utterance = before.drain(..).flatten().collect();
+                        }
+                        continue;
+                    }
+                    utterance.extend_from_slice(&chunk);
+                    if p > 0.5 {
+                        (speech_ms, quiet_ms) = (speech_ms + 32, 0);
+                    } else if p < 0.35 {
+                        quiet_ms += 32;
+                    }
+                    if quiet_ms >= END_SILENCE_MS || utterance.len() >= MAX_SPEECH {
+                        speaking = false;
+                        let audio = std::mem::take(&mut utterance);
+                        if speech_ms >= MIN_SPEECH_MS {
+                            let ended = Instant::now() - Duration::from_millis(quiet_ms as u64);
+                            if tx.send(Event::Spoken { audio, ended }).is_err() {
+                                return;
+                            }
+                        }
+                    }
                 }
             }
         });
-        Ok(Self { audio, child })
-    }
-
-    /// Push to talk pressed: drop older audio but keep the last 300 ms, so the first word is never clipped.
-    fn begin(&self) {
-        let mut a = self.audio.lock().unwrap();
-        let len = a.len();
-        a.drain(..len.saturating_sub(RATE * 3 / 10));
-    }
-
-    /// Push to talk released: everything since `begin`.
-    fn take(&self) -> Vec<f32> {
-        self.audio.lock().unwrap().iter().map(|s| *s as f32 / 32768.0).collect()
+        Ok(Self(child))
     }
 }
 
-impl Drop for Mic {
+impl Drop for Listener {
     fn drop(&mut self) {
-        let _ = self.child.kill();
+        let _ = self.0.kill();
+    }
+}
+
+fn unix_ms() -> u64 {
+    SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_millis() as u64)
+}
+
+/// Everything that happens, for tracking and improving Paraglide: one folder per session under
+/// ~/.local/state/paraglide/logs/<unix time>/ with events.jsonl plus each request's audio (NNN.wav)
+/// and screenshots (NNN-turnT.jpg). It holds what you said and what was on screen, so it stays on
+/// this machine and never goes in git.
+struct Log {
+    dir: PathBuf,
+    file: File,
+}
+
+impl Log {
+    fn new() -> Result<Self> {
+        let dir = state_dir().join("logs").join((unix_ms() / 1000).to_string());
+        std::fs::create_dir_all(&dir)?;
+        let file = File::options().create(true).append(true).open(dir.join("events.jsonl"))?;
+        Ok(Self { dir, file })
+    }
+
+    fn event(&self, req: u32, event: &str, mut data: Value) {
+        data["t_ms"] = json!(unix_ms());
+        data["req"] = json!(req);
+        data["event"] = json!(event);
+        let _ = (&self.file).write_all(format!("{data}\n").as_bytes());
+    }
+
+    /// Save a file next to events.jsonl and return its name for the event.
+    fn save(&self, name: String, bytes: &[u8]) -> String {
+        if let Err(e) = std::fs::write(self.dir.join(&name), bytes) {
+            eprintln!("log: {name}: {e}");
+        }
+        name
     }
 }
 
@@ -227,7 +298,6 @@ fn screenshot(d: &Desktop) -> Result<(Vec<u8>, u32, u32)> {
     let small = image::DynamicImage::ImageRgba8(img).resize_exact(sw, sh, image::imageops::FilterType::Triangle).to_rgb8();
     let mut jpeg = Vec::new();
     image::codecs::jpeg::JpegEncoder::new_with_quality(&mut jpeg, 80).encode_image(&small)?;
-    let _ = std::fs::create_dir_all("out").and_then(|_| std::fs::write("out/last-screenshot.jpg", &jpeg));
     Ok((jpeg, sw, sh))
 }
 
@@ -254,29 +324,71 @@ Never type passwords."
 struct Ctx<'a> {
     d: &'a Desktop,
     live: bool,
-    input: &'a mut UnboundedReceiver<String>,
+    events: &'a mut UnboundedReceiver<Event>,
+    stt: &'a Local,
+    log: &'a Log,
+    req: u32,
 }
 
 impl Ctx<'_> {
-    /// Risk check, then run one command. `size` is the screenshot the coordinates refer to.
-    async fn act(&mut self, cmd: &Cmd, flagged: bool, coords: Coords, size: (u32, u32)) -> Result<bool> {
-        if is_risky(cmd, flagged) {
+    /// Whisper, then drop what it invents from noise. Returns (kept text, raw text, time).
+    fn hear(&self, audio: &[f32]) -> Result<(String, String, Duration)> {
+        let (raw, dt) = self.stt.transcribe(audio)?;
+        let norm = raw.to_lowercase().trim_matches(|c: char| !c.is_alphanumeric()).to_string();
+        let kept = if norm.is_empty() || HALLUCINATIONS.contains(&norm.as_str()) { String::new() } else { raw.clone() };
+        Ok((kept, raw, dt))
+    }
+
+    /// Wait for a yes: typed y/yes, or spoken yes/yeah/do it/go ahead.
+    async fn confirm(&mut self) -> bool {
+        println!("    Do it? Say \"yes\" or type y. Anything else skips.");
+        let answer = match self.events.recv().await {
+            Some(Event::Typed(t)) => t,
+            Some(Event::Spoken { audio, .. }) => self.hear(&audio).map(|h| h.0).unwrap_or_default(),
+            None => String::new(),
+        };
+        let a = answer.to_lowercase();
+        let a = a.trim().trim_end_matches(['.', '!']);
+        let ok = ["y", "yes", "yeah", "yep", "do it", "confirm", "go ahead"]
+            .iter()
+            .any(|w| a == *w || a.starts_with(&format!("{w} ")) || a.starts_with(&format!("{w},")));
+        println!("    {answer:?} -> {}", if ok { "yes" } else { "skipped" });
+        ok
+    }
+
+    /// Risk check, then run one command (or print it in dry-run), and log it.
+    /// `size` is the screenshot the coordinates refer to.
+    async fn act(&mut self, line: &str, cmd: &Cmd, flagged: bool, coords: Coords, size: (u32, u32), t0: Instant) -> Result<bool> {
+        let risky = is_risky(cmd, flagged);
+        let mut confirmed = Value::Null;
+        if risky {
             println!("  ! risky: {cmd:?}{}", if flagged { " (flagged by the model)" } else { "" });
-            if !self.live {
+            if self.live {
+                let ok = self.confirm().await;
+                confirmed = json!(ok);
+            } else {
                 println!("    dry-run: would ask before doing it");
-                return Ok(true);
-            }
-            println!("    Do it? type y + Enter, anything else skips");
-            let ok = self.input.recv().await.is_some_and(|a| a.trim().eq_ignore_ascii_case("y"));
-            if !ok {
-                println!("    skipped");
-                return Ok(false);
             }
         }
-        if !self.live {
+        let result = if confirmed == json!(false) {
+            Ok(false)
+        } else if self.live {
+            self.execute(cmd, coords, size).await.map(|_| true)
+        } else {
             println!("    dry-run: {cmd:?}");
-            return Ok(true);
-        }
+            Ok(true)
+        };
+        self.log.event(
+            self.req,
+            "action",
+            json!({"line": line, "cmd": format!("{cmd:?}"), "risky": risky, "model_flagged": flagged, "confirmed": confirmed,
+                   "live": self.live, "at_ms": t0.elapsed().as_millis() as u64,
+                   "error": result.as_ref().err().map(|e| format!("{e:#}"))}),
+        );
+        result
+    }
+
+    async fn execute(&self, cmd: &Cmd, coords: Coords, size: (u32, u32)) -> Result<()> {
         let d = self.d;
         match cmd {
             Cmd::Click { x, y, .. } => {
@@ -299,7 +411,7 @@ impl Ctx<'_> {
             }
             Cmd::Done(_) => {}
         }
-        Ok(true)
+        Ok(())
     }
 }
 
@@ -307,15 +419,17 @@ fn ms(d: Duration) -> String {
     format!("{} ms", d.as_millis())
 }
 
-async fn agent(cx: &mut Ctx<'_>, client: &Client, spec: &Spec, said: &str, t0: Instant) -> Result<()> {
+/// The screenshot agent. Returns how it ended (for the log) and the model's summary if any.
+async fn agent(cx: &mut Ctx<'_>, client: &Client, spec: &Spec, said: &str, t0: Instant) -> Result<(&'static str, String)> {
     let mut history: Vec<String> = Vec::new();
     let turns = if cx.live { MAX_TURNS } else { 1 };
     for turn in 1..=turns {
         if t0.elapsed() > MAX_TIME {
             println!("  stopped: 60 s limit");
-            return Ok(());
+            return Ok(("time_limit", String::new()));
         }
         let (jpeg, w, h) = screenshot(cx.d)?;
+        let shot = cx.log.save(format!("{:03}-turn{turn}.jpg", cx.req), &jpeg);
         let done_so_far = if history.is_empty() { String::new() } else { format!("\nAlready done:\n{}", history.join("\n")) };
         let user = format!("Request: {said}{done_so_far}");
         let (tx, mut rx) = unbounded_channel();
@@ -323,18 +437,19 @@ async fn agent(cx: &mut Ctx<'_>, client: &Client, spec: &Spec, said: &str, t0: I
         let system = system_prompt(spec.coords, w, h);
         let stream = client.chat_stream(spec, &system, &user, Some(&jpeg), Some(tx));
         let exec = async {
-            let (mut n, mut finished, mut stopped) = (0, false, false);
+            let (mut n, mut summary, mut stopped) = (0, None, false);
             while let Some(line) = rx.recv().await {
-                if line.trim().is_empty() {
+                let line = line.trim().to_string();
+                if line.is_empty() {
                     continue;
                 }
                 let Some((cmd, flagged)) = parse_line(&line) else {
-                    println!("  ? not a command: {}", line.trim());
+                    println!("  ? not a command: {line}");
                     continue;
                 };
-                if let Cmd::Done(summary) = &cmd {
-                    println!("  done: {summary}   (+{} since you finished)", ms(t0.elapsed()));
-                    finished = true;
+                if let Cmd::Done(s) = &cmd {
+                    println!("  done: {s}   (+{} since you finished)", ms(t0.elapsed()));
+                    summary = Some(s.clone());
                     break;
                 }
                 if n == MAX_COMMANDS {
@@ -345,37 +460,50 @@ async fn agent(cx: &mut Ctx<'_>, client: &Client, spec: &Spec, said: &str, t0: I
                     stopped = true;
                     break;
                 }
-                println!("  turn {turn} -> {}   (+{})", line.trim(), ms(t0.elapsed()));
-                match cx.act(&cmd, flagged, spec.coords, (w, h)).await {
-                    Ok(true) => history.push(line.trim().to_string()),
+                println!("  turn {turn} -> {line}   (+{})", ms(t0.elapsed()));
+                match cx.act(&line, &cmd, flagged, spec.coords, (w, h), t0).await {
+                    Ok(true) => history.push(line),
                     Ok(false) => {}
                     Err(e) => println!("    failed: {e:#}"),
                 }
                 n += 1;
             }
-            (n, finished, stopped)
+            (n, summary, stopped)
         };
-        let (streamed, (n, finished, stopped)) = tokio::join!(stream, exec);
+        let (streamed, (n, summary, stopped)) = tokio::join!(stream, exec);
         let s = streamed?;
         println!("  turn {turn}: planner first line {} · reply {}", ms(s.first_line), ms(t_turn.elapsed()));
+        cx.log.event(
+            cx.req,
+            "turn",
+            json!({"turn": turn, "planner": spec.label(), "screenshot": shot, "size": [w, h], "prompt": user, "reply": s.text,
+                   "first_token_ms": s.first_token.as_millis() as u64, "first_line_ms": s.first_line.as_millis() as u64,
+                   "reply_ms": t_turn.elapsed().as_millis() as u64}),
+        );
         if stopped {
             println!("  STOPPED: mouse in a screen corner");
-            return Ok(());
+            return Ok(("kill_switch", String::new()));
         }
-        if finished || n == 0 || !cx.live {
-            return Ok(());
+        if let Some(s) = summary {
+            return Ok(("done", s));
+        }
+        if !cx.live {
+            return Ok(("dry_run", String::new()));
+        }
+        if n == 0 {
+            return Ok(("no_commands", String::new()));
         }
         // Let the screen react before the next screenshot; the corner still stops us.
         for _ in 0..8 {
             tokio::time::sleep(Duration::from_millis(100)).await;
             if cx.d.in_corner() {
                 println!("  STOPPED: mouse in a screen corner");
-                return Ok(());
+                return Ok(("kill_switch", String::new()));
             }
         }
     }
     println!("  stopped: {turns} turns without done");
-    Ok(())
+    Ok(("turn_limit", String::new()))
 }
 
 pub async fn run(args: &[String]) -> Result<()> {
@@ -403,8 +531,7 @@ pub async fn run(args: &[String]) -> Result<()> {
     whisper_rs::install_logging_hooks(); // keep whisper.cpp's logs out of the terminal
     anyhow::ensure!(Path::new(&format!("models/ggml-{whisper}.bin")).exists(), "missing poc/models/ggml-{whisper}.bin");
     let (stt, t) = Local::load(&whisper)?;
-    println!("speech-to-text: local whisper {whisper}, loaded in {}", ms(t));
-    let mic = Mic::start()?;
+    println!("speech-to-text: local whisper {whisper} ({}), loaded in {}", if cfg!(feature = "gpu") { "GPU" } else { "CPU" }, ms(t));
     let d = Desktop::open(CursorMode::METADATA).await.context("portal session (approve the GNOME dialog the first time)")?;
     d.wait_frame(Duration::from_secs(5)).await?;
     let client = Client::new()?;
@@ -413,6 +540,25 @@ pub async fn run(args: &[String]) -> Result<()> {
         println!("planner warm-up failed: {e:#}");
     }
     println!("planner: {} ({:?} coordinates), connection warmed in {}", spec.label(), spec.coords, ms(t.elapsed()));
+    let log = Log::new()?;
+    println!("log: {}", log.dir.display());
+    log.event(
+        0,
+        "session",
+        json!({"planner": spec.label(), "coords": format!("{:?}", spec.coords), "whisper": whisper, "gpu": cfg!(feature = "gpu"),
+               "live": live, "screen": [d.logical.0, d.logical.1], "end_silence_ms": END_SILENCE_MS, "version": env!("CARGO_PKG_VERSION")}),
+    );
+
+    let (tx, mut events) = unbounded_channel();
+    let _listener = Listener::start(tx.clone())?;
+    std::thread::spawn(move || {
+        for line in std::io::stdin().lock().lines() {
+            let Ok(line) = line else { break };
+            if tx.send(Event::Typed(line)).is_err() {
+                break;
+            }
+        }
+    });
     tokio::time::sleep(Duration::from_millis(300)).await;
     match *d.cursor.lock().unwrap() {
         Some((x, y)) => println!("kill switch armed: pointer seen at {x},{y}"),
@@ -423,55 +569,64 @@ pub async fn run(args: &[String]) -> Result<()> {
         if live { "LIVE: commands really run" } else { "DRY-RUN: nothing is clicked (add --live to act)" }
     );
 
-    let (tx, mut input) = unbounded_channel();
-    std::thread::spawn(move || {
-        for line in std::io::stdin().lock().lines() {
-            let Ok(line) = line else { break };
-            if tx.send(line).is_err() {
-                break;
-            }
-        }
-    });
-    let mut cx = Ctx { d: &d, live, input: &mut input };
+    let mut cx = Ctx { d: &d, live, events: &mut events, stt: &stt, log: &log, req: 0 };
     loop {
-        println!("\n[Enter] to talk, or type a command (q quits)");
-        let Some(line) = cx.input.recv().await else { break };
-        let (said, t0) = if line.trim().is_empty() {
-            mic.begin();
-            println!("  listening... Enter to stop");
-            if cx.input.recv().await.is_none() {
-                break;
+        println!("\nlistening: just speak, or type a command (q quits)");
+        let Some(event) = cx.events.recv().await else { break };
+        let (said, t0) = match event {
+            Event::Typed(line) => {
+                let line = line.trim().to_string();
+                if matches!(line.as_str(), "q" | "quit" | "exit") {
+                    break;
+                }
+                if line.is_empty() {
+                    continue;
+                }
+                cx.req += 1;
+                log.event(cx.req, "typed", json!({"text": line}));
+                (line, Instant::now())
             }
-            let t0 = Instant::now();
-            let audio = mic.take();
-            let (heard, dt) = stt.transcribe(&audio)?;
-            println!("  heard: {heard:?}   (speech-to-text {} for {:.1} s of audio)", ms(dt), audio.len() as f64 / RATE as f64);
-            (heard, t0)
-        } else if matches!(line.trim(), "q" | "quit" | "exit") {
-            break;
-        } else {
-            (line.trim().to_string(), Instant::now())
+            Event::Spoken { audio, ended } => {
+                cx.req += 1;
+                let waited = ended.elapsed();
+                let (heard, raw, dt) = cx.hear(&audio)?;
+                let wav = log.save(format!("{:03}.wav", cx.req), &wav_bytes(&audio)?);
+                log.event(
+                    cx.req,
+                    "heard",
+                    json!({"text": heard, "raw": raw, "audio": wav, "audio_s": audio.len() as f64 / RATE as f64,
+                           "end_of_speech_wait_ms": waited.as_millis() as u64, "stt_ms": dt.as_millis() as u64}),
+                );
+                if heard.is_empty() {
+                    println!("  (ignored noise: {raw:?})");
+                    continue;
+                }
+                println!("  heard: {heard:?}   (end of speech +{} · speech-to-text {})", ms(waited), ms(dt));
+                (heard, ended)
+            }
         };
-        if said.is_empty() {
-            continue;
-        }
         if d.in_corner() {
             println!("  mouse is in a corner (kill switch): move it away first");
+            log.event(cx.req, "end", json!({"how": "kill_switch_already_on"}));
             continue;
         }
-        if let Some(cmd) = fast_path(&said) {
+        let (route, (how, summary)) = if let Some(cmd) = fast_path(&said) {
             println!("  fast path -> {cmd:?}   (+{})", ms(t0.elapsed()));
-            if let Err(e) = cx.act(&cmd, false, spec.coords, (1, 1)).await {
+            let r = cx.act(&said, &cmd, false, spec.coords, (1, 1), t0).await;
+            if let Err(e) = &r {
                 println!("    failed: {e:#}");
             }
-            println!("  total {}", ms(t0.elapsed()));
-            continue;
-        }
-        println!("  screenshot agent");
-        if let Err(e) = agent(&mut cx, &client, &spec, &said, t0).await {
-            println!("  error: {e:#}");
-        }
+            ("fast_path", (if r.is_ok() { "done" } else { "error" }, String::new()))
+        } else {
+            println!("  screenshot agent");
+            ("agent", agent(&mut cx, &client, &spec, &said, t0).await.unwrap_or_else(|e| {
+                println!("  error: {e:#}");
+                log.event(cx.req, "error", json!({"error": format!("{e:#}")}));
+                ("error", String::new())
+            }))
+        };
         println!("  total {}", ms(t0.elapsed()));
+        log.event(cx.req, "end", json!({"request": said, "route": route, "how": how, "summary": summary, "total_ms": t0.elapsed().as_millis() as u64}));
     }
     Ok(())
 }
@@ -498,6 +653,7 @@ mod tests {
         assert_eq!(fast_path("Press Enter."), Some(Cmd::Press("enter".into())));
         assert_eq!(fast_path("open github dot com"), Some(Cmd::Open("github dot com".into())));
         assert_eq!(fast_path("press the big button"), None);
+        assert!(matches!(open_target("google-chrome"), Some(Target::App(_))) || open_target("google chrome").is_none());
         assert_eq!(fast_path("click the search box"), None);
     }
 

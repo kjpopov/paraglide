@@ -120,7 +120,7 @@ pub fn split(args: &[String]) -> Result<()> {
     Ok(())
 }
 
-fn wav_bytes(audio: &[f32]) -> Result<Vec<u8>> {
+pub(crate) fn wav_bytes(audio: &[f32]) -> Result<Vec<u8>> {
     let mut cur = std::io::Cursor::new(Vec::new());
     let spec = hound::WavSpec { channels: 1, sample_rate: RATE as u32, bits_per_sample: 16, sample_format: hound::SampleFormat::Int };
     let mut w = hound::WavWriter::new(&mut cur, spec)?;
