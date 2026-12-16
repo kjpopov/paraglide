@@ -105,9 +105,18 @@ pub async fn understand(client: Client, said: String, browser: String, previous:
     Err(last_err.unwrap())
 }
 
+/// The language they speak (PARAGLIDE_LANGUAGE): an ISO 639-1 code, "auto", or "en" when unset.
+pub fn language() -> String {
+    std::env::var("PARAGLIDE_LANGUAGE").ok().map(|l| l.trim().to_lowercase()).filter(|l| !l.is_empty()).unwrap_or_else(|| "en".into())
+}
+
 pub fn user_prompt(said: &str, browser: &str, previous: Option<&str>) -> String {
     let prev = previous.map_or(String::new(), |p| format!("Their recent requests, oldest first, and what came of them:\n{p}\n"));
-    format!("The browser is {browser}.\n{prev}They said: {said}")
+    let lang = match language().as_str() {
+        "en" => String::new(),
+        l => format!("They may speak in another language ({l}): write commands and look goals in English, and text to type in their words.\n"),
+    };
+    format!("The browser is {browser}.\n{lang}{prev}They said: {said}")
 }
 
 /// `understand-bench [--models a,b]`: score models on bench/understand.json (accuracy and time to first line).

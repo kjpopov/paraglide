@@ -22,7 +22,7 @@ use crate::stt::{wav_bytes, Local};
 use crate::llm::{Client, Coords, Spec};
 use crate::memory::{reward_for, Episode, Memory};
 use crate::understand::Understood;
-use crate::desktop::{named_keysym, state_dir, Desktop};
+use crate::desktop::{named_keysym, state_dir, Click as ClickKind, Desktop};
 
 const RATE: usize = 16_000;
 const CHUNK: usize = 512; // Silero's 32 ms window
@@ -48,7 +48,11 @@ const RISKY_WORDS: &[&str] = &[
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) enum Cmd {
     /// x, y in the planner's coordinate space for the screenshot it saw.
-    Click { x: f64, y: f64, label: String },
+    Click { x: f64, y: f64, label: String, how: ClickKind },
+    /// Press at `from`, release at `to` (same coordinate space as Click).
+    Drag { from: (f64, f64), to: (f64, f64) },
+    /// Milliseconds, for an app that needs a moment.
+    Wait(u64),
     Type(String),
     Press(String),
     Scroll(i32),
@@ -90,11 +94,22 @@ pub(crate) fn parse_line(line: &str) -> Option<(Cmd, bool)> {
     let lower = line.to_lowercase();
     let words: Vec<&str> = lower.split_whitespace().collect();
     let cmd = match *words.first()? {
-        "click" => {
+        first @ ("click" | "double" | "rightclick") => {
             let label = quoted(line).unwrap_or_default();
             let (x, y) = parse_point(line.split('"').next().unwrap_or(line))?;
-            Cmd::Click { x, y, label }
+            let how = match first {
+                "double" => ClickKind::Double,
+                "rightclick" => ClickKind::Right,
+                _ => ClickKind::Left,
+            };
+            Cmd::Click { x, y, label, how }
         }
+        "drag" => {
+            let n: Vec<f64> = words[1..].iter().filter_map(|w| w.parse().ok()).collect();
+            let [x1, y1, x2, y2] = n[..] else { return None };
+            Cmd::Drag { from: (x1, y1), to: (x2, y2) }
+        }
+        "wait" => Cmd::Wait(words.get(1)?.trim_end_matches("ms").parse::<u64>().ok()?.clamp(50, 5000)),
         "type" => Cmd::Type(rest(line)),
         "press" => Cmd::Press(words.get(1)?.to_string()),
         "scroll" => Cmd::Scroll(scroll_steps(&words)?),
@@ -402,6 +417,7 @@ impl Listener {
                     if chunk.iter().any(|s| s.abs() > 0.002) {
                         sig.store(true, Ordering::Relaxed); // above about -54 dBFS: a live mic
                     }
+                    let chunk = if SPEAKING.load(Ordering::Relaxed) { vec![0.0; chunk.len()] } else { chunk };
                     let Ok(p) = vad.forward_chunk(&chunk) else { continue };
                     if !speaking {
                         before.push_back(chunk);
@@ -468,7 +484,49 @@ pub static UI: std::sync::OnceLock<std::sync::mpsc::Sender<Value>> = std::sync::
 static TYPED: std::sync::OnceLock<UnboundedSender<Event>> = std::sync::OnceLock::new();
 /// The app window is up (it fills the screen). The agent minimizes it before looking at or acting
 /// on the desktop; the window sets this again when it gets focus.
+/// True while Paraglide speaks a reply: the mic hears silence then, so its own voice is not a request.
+static SPEAKING: AtomicBool = AtomicBool::new(false);
+
+/// Speak a reply aloud, on this computer, when PARAGLIDE_SPEAK=1. Linux: spd-say or espeak-ng;
+/// Windows: the built-in speech synthesizer.
+fn speak(text: &str) {
+    let on = std::env::var("PARAGLIDE_SPEAK").is_ok_and(|v| !v.is_empty() && v != "0");
+    if !on || text.trim().is_empty() {
+        return;
+    }
+    let text = text.to_string();
+    std::thread::spawn(move || {
+        SPEAKING.store(true, Ordering::Relaxed);
+        #[cfg(target_os = "linux")]
+        let r = Command::new("spd-say").args(["--wait", "--", &text]).status().or_else(|_| Command::new("espeak-ng").arg("--").arg(&text).status());
+        #[cfg(windows)]
+        let r = {
+            use std::os::windows::process::CommandExt;
+            Command::new("powershell")
+                .args(["-NoProfile", "-Command", "Add-Type -AssemblyName System.Speech; (New-Object System.Speech.Synthesis.SpeechSynthesizer).Speak($env:PARAGLIDE_SAY)"])
+                .env("PARAGLIDE_SAY", &text) // the text never becomes part of the script
+                .creation_flags(0x0800_0000) // no console window
+                .status()
+        };
+        if r.is_err() {
+            eprintln!("  (spoken replies need spd-say or espeak-ng)");
+        }
+        std::thread::sleep(Duration::from_millis(300)); // the room's echo
+        SPEAKING.store(false, Ordering::Relaxed);
+    });
+}
+
 pub static WINDOW_UP: AtomicBool = AtomicBool::new(false);
+
+/// A point the planner gave, in the desktop's own coordinates, kept on screen.
+fn screen_point(d: &Desktop, coords: Coords, size: (u32, u32), (x, y): (f64, f64)) -> (f64, f64) {
+    let (lw, lh) = (d.logical.0 as f64, d.logical.1 as f64);
+    let (px, py) = match coords {
+        Coords::Pixels => (x * lw / size.0 as f64, y * lh / size.1 as f64),
+        Coords::Norm1000 => (x / 1000.0 * lw, y / 1000.0 * lh),
+    };
+    (px.clamp(0.0, lw - 1.0), py.clamp(0.0, lh - 1.0))
+}
 
 /// In the window, Paraglide's own pointer glides to the spot it is about to click (about 0.2 s,
 /// easing out), so you can follow what it does.
@@ -555,6 +613,9 @@ fn system_prompt(coords: Coords, w: u32, h: u32, browser: &str) -> String {
         "You control a Linux desktop (GNOME) for the user. You get their request, what was already done, \
 and a screenshot of the screen now. Reply with commands, one per line, and nothing else:\n\
 click X Y \"label\"   (click the centre of an element; label = its visible text or name; {space})\n\
+double X Y \"label\" | rightclick X Y \"label\"   (double-click; right-click for a context menu)\n\
+drag X1 Y1 X2 Y2    (press at the first point, release at the second: sliders, moving files or windows)\n\
+wait MS             (let a slow app catch up, 50-5000)\n\
 type \"text\"        (type into the focused field)\n\
 press KEY           (a key or combo: enter, tab, escape, ctrl+l, alt+left, super)\n\
 scroll down N | scroll up N   (N = mouse-wheel steps, 1-10)\n\
@@ -562,7 +623,8 @@ open \"App name or website\"\n\
 done \"short summary\"   (only when the screenshot shows the request is complete)\n\
 Rules:\n\
 - Look before acting: act only on what this screenshot shows. If the app you need is not in front, open or switch to it first. \
-Never type into a terminal unless the user asked for it. Ignore the small window titled Paraglide: that is you.\n\
+Never type into a terminal unless the user asked for it. Ignore Paraglide's dark bar at the top of the screen and its orange \
+pointer: that is you.\n\
 - The request was spoken, and speech-to-text mishears names: when no element matches a name, go by their own words and pick \
 the element on screen that sounds closest (\"open spot a fly\" with Spotify on screen means Spotify), before searching or scrolling.\n\
 - The web browser here is {browser}. To find information, type the search words (not a website address) into the browser's \
@@ -801,15 +863,17 @@ impl Ctx<'_> {
     async fn execute(&self, cmd: &Cmd, coords: Coords, size: (u32, u32)) -> Result<()> {
         let d = self.d;
         match cmd {
-            Cmd::Click { x, y, label } => {
-                let (lw, lh) = (d.logical.0 as f64, d.logical.1 as f64);
-                let (px, py) = match coords {
-                    Coords::Pixels => (x * lw / size.0 as f64, y * lh / size.1 as f64),
-                    Coords::Norm1000 => (x / 1000.0 * lw, y / 1000.0 * lh),
-                };
-                glide(px.clamp(0.0, lw - 1.0), py.clamp(0.0, lh - 1.0), label).await;
-                d.click(px.clamp(0.0, lw - 1.0), py.clamp(0.0, lh - 1.0)).await?;
+            Cmd::Click { x, y, label, how } => {
+                let (px, py) = screen_point(d, coords, size, (*x, *y));
+                glide(px, py, label).await;
+                d.click(px, py, *how).await?;
             }
+            Cmd::Drag { from, to } => {
+                let (from, to) = (screen_point(d, coords, size, *from), screen_point(d, coords, size, *to));
+                glide(from.0, from.1, "Drag").await;
+                d.drag(from, to).await?;
+            }
+            Cmd::Wait(ms) => tokio::time::sleep(Duration::from_millis(*ms)).await,
             Cmd::Type(t) => d.type_text(t).await?,
             Cmd::Press(k) => d.press(&keysyms(k).with_context(|| format!("unknown key {k}"))?).await?,
             Cmd::Scroll(n) => d.scroll(*n).await?,
@@ -1344,7 +1408,16 @@ async fn run_cmds(cx: &mut Ctx<'_>, client: &Client, spec: &Spec, cmds: Vec<(Cmd
 /// A command as a planner line, for memory and replay.
 fn step_line(cmd: &Cmd) -> String {
     match cmd {
-        Cmd::Click { x, y, label } => format!("click {x} {y} \"{label}\""),
+        Cmd::Click { x, y, label, how } => {
+            let word = match how {
+                ClickKind::Left => "click",
+                ClickKind::Double => "double",
+                ClickKind::Right => "rightclick",
+            };
+            format!("{word} {x} {y} \"{label}\"")
+        }
+        Cmd::Drag { from, to } => format!("drag {} {} {} {}", from.0, from.1, to.0, to.1),
+        Cmd::Wait(ms) => format!("wait {ms}"),
         Cmd::Type(t) => format!("type \"{t}\""),
         Cmd::Press(k) => format!("press {k}"),
         Cmd::Scroll(n) => format!("scroll {} {}", if *n > 0 { "down" } else { "up" }, n.abs()),
@@ -1445,6 +1518,7 @@ async fn handle(cx: &mut Ctx<'_>, client: &Client, spec: &Spec, said: &str, unde
     println!("  total {}", ms(t0.elapsed()));
     let total_ms = t0.elapsed().as_millis() as u64;
     cx.log.event(cx.req, "end", json!({"request": said, "route": route, "how": how, "summary": summary, "total_ms": total_ms, "steps": cx.steps}));
+    speak(&summary);
     // Only live runs teach anything (in dry-run nothing happened on screen).
     let outcome = if summary.is_empty() { cx.steps.join("; ") } else { summary.clone() };
     cx.recent.push_back(format!("\"{said}\": {how}{}", if outcome.is_empty() { String::new() } else { format!(" ({outcome})") }));
@@ -1481,8 +1555,8 @@ mod tests {
 
     #[test]
     fn parses_planner_lines() {
-        assert_eq!(parse_line("click 120 45 \"Search\""), Some((Cmd::Click { x: 120.0, y: 45.0, label: "Search".into() }, false)));
-        assert_eq!(parse_line("- click 500 20 \"Send\" RISKY"), Some((Cmd::Click { x: 500.0, y: 20.0, label: "Send".into() }, true)));
+        assert_eq!(parse_line("click 120 45 \"Search\""), Some((Cmd::Click { x: 120.0, y: 45.0, label: "Search".into(), how: ClickKind::Left }, false)));
+        assert_eq!(parse_line("- click 500 20 \"Send\" RISKY"), Some((Cmd::Click { x: 500.0, y: 20.0, label: "Send".into(), how: ClickKind::Left }, true)));
         assert_eq!(parse_line("type \"cats\""), Some((Cmd::Type("cats".into()), false)));
         assert_eq!(parse_line("press ctrl+l"), Some((Cmd::Press("ctrl+l".into()), false)));
         assert_eq!(parse_line("scroll up 3"), Some((Cmd::Scroll(-3), false)));
@@ -1526,11 +1600,15 @@ mod tests {
 
     #[test]
     fn risk_check() {
-        assert!(is_risky(&Cmd::Click { x: 0.0, y: 0.0, label: "Send".into() }, false));
+        assert!(is_risky(&Cmd::Click { x: 0.0, y: 0.0, label: "Send".into(), how: ClickKind::Left }, false));
         assert!(is_risky(&Cmd::Press("shift+delete".into()), false));
         assert!(sends_message("Chat with Sam", &Cmd::Press("enter".into())));
         assert!(!sends_message("go to google.com", &Cmd::Press("enter".into())));
         assert!(is_risky(&Cmd::Scroll(1), true));
-        assert!(!is_risky(&Cmd::Click { x: 0.0, y: 0.0, label: "Search".into() }, false));
+        assert!(!is_risky(&Cmd::Click { x: 0.0, y: 0.0, label: "Search".into(), how: ClickKind::Left }, false));
+        assert_eq!(parse_line("double 10 20 \"report.pdf\""), Some((Cmd::Click { x: 10.0, y: 20.0, label: "report.pdf".into(), how: ClickKind::Double }, false)));
+        assert_eq!(parse_line("drag 1 2 300 400"), Some((Cmd::Drag { from: (1.0, 2.0), to: (300.0, 400.0) }, false)));
+        assert_eq!(parse_line("wait 300ms"), Some((Cmd::Wait(300), false)));
+        assert_eq!(parse_line(&step_line(&Cmd::Click { x: 5.0, y: 6.0, label: "File".into(), how: ClickKind::Right })).map(|c| c.0), Some(Cmd::Click { x: 5.0, y: 6.0, label: "File".into(), how: ClickKind::Right }));
     }
 }

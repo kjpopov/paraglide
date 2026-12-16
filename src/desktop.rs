@@ -2,6 +2,14 @@
 //! language; Windows translates them) and where local data lives. `Desktop` is the platform's.
 
 use std::sync::{Arc, Mutex};
+
+/// How to click.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Click {
+    Left,
+    Double,
+    Right,
+}
 use std::time::Instant;
 
 #[cfg(target_os = "linux")]

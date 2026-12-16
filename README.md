@@ -86,7 +86,13 @@ secret-tool store --label='Paraglide openrouter' service paraglide provider open
 ```
 
 An environment variable wins over `.env`, and `.env` over the keyring. Other providers (Groq,
-Cerebras, Gemini) are optional and set the same way with their own names (`GROQ_API_KEY`, ...).
+Cerebras, Gemini, OpenAI, Anthropic) are optional and set the same way with their own names
+(`GROQ_API_KEY`, ...). Models on your own machine need no key: `--planner ollama:qwen3.5-vl`,
+`lmstudio:MODEL`, or `local:MODEL` for any OpenAI-compatible server at `PARAGLIDE_BASE_URL`.
+
+**Other settings**, in `.env` or the environment: `PARAGLIDE_SPEAK=1` speaks answers aloud on your
+computer (the mic ignores it while it talks), and `PARAGLIDE_LANGUAGE=hi` (or `es`, `fr`, `auto`,
+...) sets the language you speak.
 Set a spending limit on the key at OpenRouter: Paraglide makes about one small model call per
 request, and screen tasks send screenshots.
 
@@ -126,15 +132,18 @@ The first run asks GNOME for permission to share the screen and control input. A
 <p align="center"><img src="assets/architecture.svg" width="900" alt="Architecture: speech is detected and transcribed on your machine, one fast model call turns it into commands, which run instantly, replay a learned sequence, or go to a screen agent; a check scores each request and feeds what worked back"></p>
 
 1. **Hear.** Voice detection and Whisper run on your machine, so audio never leaves it.
-2. **Understand.** One fast model call turns what you said into commands. It starts on partial
-   transcripts while you're still talking.
+2. **Understand.** Short commands ("scroll down", "next tab", "zoom in", "again", "type hello",
+   "open Spotify") run instantly with no model at all. Anything else takes one fast model call
+   that turns what you said into commands; it starts on partial transcripts while you're still
+   talking.
 3. **Act.** Simple commands run at once. Anything that needs the screen goes to a screenshot
    agent that looks, acts and repeats until it's done. Risky steps wait for your OK.
 4. **Learn.** Every live request is checked and scored, so what worked is reused next time.
 
-While it acts, the app window minimizes itself so it doesn't cover what it's working on, and a
-small overlay in the corner shows what it hears, what it's doing, and a task count with a timer.
-The overlay never takes focus and clicks go through it. (On GNOME it runs through XWayland: Wayland
+While it acts, the app window minimizes itself so it doesn't cover what it's working on. A dark
+dock at the top of the screen shows what it hears, what it's doing, and a task count with a timer,
+and Paraglide's own orange pointer glides to each spot, with a label naming the target, just before
+it clicks. Neither takes focus and clicks go through both. (On GNOME it runs through XWayland: Wayland
 doesn't let a window keep itself on top.)
 
 ## It learns from every session

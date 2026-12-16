@@ -7,7 +7,7 @@ use std::time::{Duration, Instant};
 use anyhow::{anyhow, bail, Context, Result};
 use enigo::{Axis, Button, Coordinate, Direction, Enigo, Key, Keyboard, Mouse, Settings};
 
-use crate::desktop::{Cursor, Frame, Latest};
+use crate::desktop::{Click, Cursor, Frame, Latest};
 
 pub struct Desktop {
     input: Mutex<Enigo>,
@@ -88,12 +88,37 @@ impl Desktop {
         Ok(self.input.lock().unwrap().scroll(steps, Axis::Vertical)?)
     }
 
-    pub async fn click(&self, x: f64, y: f64) -> Result<()> {
+    pub async fn click(&self, x: f64, y: f64, how: Click) -> Result<()> {
         let (x, y) = (x.round() as i32, y.round() as i32);
         *self.moved_to.lock().unwrap() = (x, y);
         let mut e = self.input.lock().unwrap();
         e.move_mouse(x, y, Coordinate::Abs)?;
-        Ok(e.button(Button::Left, Direction::Click)?)
+        match how {
+            Click::Left => e.button(Button::Left, Direction::Click)?,
+            Click::Double => {
+                e.button(Button::Left, Direction::Click)?;
+                e.button(Button::Left, Direction::Click)?;
+            }
+            Click::Right => e.button(Button::Right, Direction::Click)?,
+        }
+        Ok(())
+    }
+
+    /// Press at one point, move in small steps (apps need to see motion), release at the other.
+    pub async fn drag(&self, from: (f64, f64), to: (f64, f64)) -> Result<()> {
+        let at = |t: f64| ((from.0 + (to.0 - from.0) * t).round() as i32, (from.1 + (to.1 - from.1) * t).round() as i32);
+        {
+            let mut e = self.input.lock().unwrap();
+            e.move_mouse(at(0.0).0, at(0.0).1, Coordinate::Abs)?;
+            e.button(Button::Left, Direction::Press)?;
+        }
+        for i in 1..=12 {
+            let (x, y) = at(i as f64 / 12.0);
+            *self.moved_to.lock().unwrap() = (x, y);
+            self.input.lock().unwrap().move_mouse(x, y, Coordinate::Abs)?;
+            tokio::time::sleep(Duration::from_millis(12)).await;
+        }
+        Ok(self.input.lock().unwrap().button(Button::Left, Direction::Release)?)
     }
 
     pub async fn wait_frame(&self, timeout: Duration) -> Result<()> {

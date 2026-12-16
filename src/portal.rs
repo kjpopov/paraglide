@@ -7,7 +7,7 @@ use std::time::{Duration, Instant};
 
 use anyhow::{anyhow, bail, Context, Result};
 
-use crate::desktop::{char_keysym, state_dir, Cursor, Frame, Latest};
+use crate::desktop::{char_keysym, state_dir, Click, Cursor, Frame, Latest};
 use ashpd::desktop::remote_desktop::{Axis, DeviceType, KeyState, RemoteDesktop, SelectDevicesOptions};
 use ashpd::desktop::screencast::{CursorMode, Screencast, SelectSourcesOptions, SourceType};
 use ashpd::desktop::{PersistMode, Session};
@@ -15,6 +15,7 @@ use pipewire as pw;
 use pw::spa;
 
 const BTN_LEFT: i32 = 0x110; // evdev
+const BTN_RIGHT: i32 = 0x111;
 
 pub struct Desktop {
     rd: RemoteDesktop,
@@ -130,11 +131,34 @@ impl Desktop {
         Ok(self.rd.notify_pointer_axis_discrete(&self.session, Axis::Vertical, steps, Default::default()).await?)
     }
 
-    pub async fn click(&self, x: f64, y: f64) -> Result<()> {
+    pub async fn click(&self, x: f64, y: f64, how: Click) -> Result<()> {
         self.move_to(x, y).await?;
-        self.rd.notify_pointer_button(&self.session, BTN_LEFT, KeyState::Pressed, Default::default()).await?;
-        self.rd.notify_pointer_button(&self.session, BTN_LEFT, KeyState::Released, Default::default()).await?;
+        let (button, times) = match how {
+            Click::Left => (BTN_LEFT, 1),
+            Click::Double => (BTN_LEFT, 2),
+            Click::Right => (BTN_RIGHT, 1),
+        };
+        for _ in 0..times {
+            self.button(button, KeyState::Pressed).await?;
+            self.button(button, KeyState::Released).await?;
+        }
         Ok(())
+    }
+
+    async fn button(&self, button: i32, state: KeyState) -> Result<()> {
+        Ok(self.rd.notify_pointer_button(&self.session, button, state, Default::default()).await?)
+    }
+
+    /// Press at one point, move in small steps (apps need to see motion), release at the other.
+    pub async fn drag(&self, from: (f64, f64), to: (f64, f64)) -> Result<()> {
+        self.move_to(from.0, from.1).await?;
+        self.button(BTN_LEFT, KeyState::Pressed).await?;
+        for i in 1..=12 {
+            let t = i as f64 / 12.0;
+            self.move_to(from.0 + (to.0 - from.0) * t, from.1 + (to.1 - from.1) * t).await?;
+            tokio::time::sleep(Duration::from_millis(12)).await;
+        }
+        self.button(BTN_LEFT, KeyState::Released).await
     }
 
     pub async fn wait_frame(&self, timeout: Duration) -> Result<()> {
@@ -367,7 +391,7 @@ pub async fn selftest(args: &[String]) -> Result<()> {
         let x: f64 = args.get(1).context("--click X Y")?.parse()?;
         let y: f64 = args.get(2).context("--click X Y")?.parse()?;
         let t = Instant::now();
-        d.click(x, y).await?;
+        d.click(x, y, Click::Left).await?;
         println!("clicked at logical ({x}, {y}) in {:?}", t.elapsed());
     }
     Ok(())
