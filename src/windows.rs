@@ -17,6 +17,33 @@ pub struct Desktop {
     pub frames: Arc<Mutex<u64>>,
     pub cursor: Cursor,
     moved_to: Mutex<(i32, i32)>,
+    moved_at: Mutex<Instant>,
+    /// Set when Esc is pressed twice within a second (watched in the background).
+    esc_twice: Arc<std::sync::atomic::AtomicBool>,
+}
+
+/// Watch for Esc pressed twice within a second, anywhere.
+fn watch_esc() -> Arc<std::sync::atomic::AtomicBool> {
+    use windows_sys::Win32::UI::Input::KeyboardAndMouse::{GetAsyncKeyState, VK_ESCAPE};
+    let flag = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let f = flag.clone();
+    std::thread::spawn(move || {
+        let (mut down, mut last) = (false, None::<Instant>);
+        loop {
+            std::thread::sleep(Duration::from_millis(25));
+            let now_down = unsafe { GetAsyncKeyState(VK_ESCAPE as i32) } as u16 & 0x8000 != 0;
+            if now_down && !down {
+                if last.is_some_and(|t| t.elapsed() < Duration::from_secs(1)) {
+                    f.store(true, std::sync::atomic::Ordering::Relaxed);
+                    last = None;
+                } else {
+                    last = Some(Instant::now());
+                }
+            }
+            down = now_down;
+        }
+    });
+    flag
 }
 
 fn primary() -> Result<xcap::Monitor> {
@@ -53,7 +80,7 @@ impl Desktop {
                 std::thread::sleep(Duration::from_millis(120));
             }
         });
-        Ok(Self { input: Mutex::new(input), logical, latest, frames, cursor, moved_to: Mutex::new((-1, -1)) })
+        Ok(Self { input: Mutex::new(input), logical, latest, frames, cursor, moved_to: Mutex::new((-1, -1)), moved_at: Mutex::new(Instant::now()), esc_twice: watch_esc() })
     }
 
     /// Kill switch: did the user put the pointer in a screen corner (and not us)?
@@ -64,6 +91,27 @@ impl Desktop {
         let near = |v: i32, max: i32| v <= 5 || v >= max - 6;
         let (mx, my) = *self.moved_to.lock().unwrap();
         near(x, w) && near(y, h) && ((mx - x).abs() > 3 || (my - y).abs() > 3)
+    }
+
+    /// A request starts: the pointer's position now counts as ours.
+    pub fn arm(&self) {
+        if let Ok(p) = self.input.lock().unwrap().location() {
+            *self.moved_to.lock().unwrap() = p;
+        }
+        self.esc_twice.store(false, std::sync::atomic::Ordering::Relaxed);
+    }
+
+    /// Esc twice, or the mouse moved since we last moved it.
+    pub fn user_took_over(&self) -> bool {
+        if self.esc_twice.swap(false, std::sync::atomic::Ordering::Relaxed) {
+            return true;
+        }
+        if self.moved_at.lock().unwrap().elapsed() < Duration::from_millis(250) {
+            return false;
+        }
+        let Ok((x, y)) = self.input.lock().unwrap().location() else { return false };
+        let (mx, my) = *self.moved_to.lock().unwrap();
+        mx >= 0 && ((mx - x).abs() > 40 || (my - y).abs() > 40)
     }
 
     /// A key combination given as X keysyms (`ctrl+l`): press in order, release in reverse.
@@ -91,6 +139,7 @@ impl Desktop {
     pub async fn click(&self, x: f64, y: f64, how: Click) -> Result<()> {
         let (x, y) = (x.round() as i32, y.round() as i32);
         *self.moved_to.lock().unwrap() = (x, y);
+        *self.moved_at.lock().unwrap() = Instant::now();
         let mut e = self.input.lock().unwrap();
         e.move_mouse(x, y, Coordinate::Abs)?;
         match how {
@@ -115,6 +164,7 @@ impl Desktop {
         for i in 1..=12 {
             let (x, y) = at(i as f64 / 12.0);
             *self.moved_to.lock().unwrap() = (x, y);
+            *self.moved_at.lock().unwrap() = Instant::now();
             self.input.lock().unwrap().move_mouse(x, y, Coordinate::Abs)?;
             tokio::time::sleep(Duration::from_millis(12)).await;
         }

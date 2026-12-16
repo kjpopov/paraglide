@@ -37,3 +37,4 @@ pipewire = "0.10.1"
 xcap = "0.10.1"
 enigo = "0.6.1"
 cpal = "0.18.2"
+windows-sys = { version = "0.61", features = ["Win32_UI_Input_KeyboardAndMouse"] }

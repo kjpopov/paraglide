@@ -4,7 +4,7 @@
 
 - Understands while you speak and acts about a second after you stop; queues follow-ups; "stop" and corrections work mid-task.
 - Simple commands (open apps, media keys, URLs) need one fast model call and no screenshot; screen tasks use a vision model on a screenshot; repeated requests replay with no model call.
-- Safety: starts in dry run; asks before sending, deleting or paying; moving the mouse to a screen corner stops it.
+- Safety: starts in dry run; asks before sending, deleting or paying; moving the mouse yourself stops it (Esc twice on Windows too).
 
 ## Links
 

@@ -125,7 +125,8 @@ The first run asks GNOME for permission to share the screen and control input. A
   while you're still talking. Anything that needs the screen ("click the first result", "find the
   cheapest flight to Mumbai") goes to the screenshot agent.
 - **Risky steps ask first.** Sending, deleting, paying and similar steps wait for your "yes" (or the Yes button).
-- **Kill switch:** move the mouse into any screen corner.
+- **You take over:** move the mouse yourself and a live run stops (on Windows, Esc twice too). A
+  screen corner always stops it.
 
 ## How it works
 

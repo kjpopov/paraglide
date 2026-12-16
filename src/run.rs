@@ -1,7 +1,7 @@
 //! `paraglide run`: say something (or type it), and the computer does it.
 //! The mic is always listening: Silero VAD finds the end of each request (300 ms of silence) ->
 //! local Whisper -> fast-path rules, else the screenshot agent -> risk check -> portal input.
-//! Move the mouse into a screen corner to stop. Everything is logged locally (see `Log`).
+//! Move the mouse to take over (a screen corner always stops it). Everything is logged locally (see `Log`).
 
 use std::collections::VecDeque;
 use std::fs::File;
@@ -816,6 +816,12 @@ impl Ctx<'_> {
     /// Risk check, then run one command (or print it in dry-run), and log it.
     /// `size` is the screenshot the coordinates refer to.
     /// Live, with the app window up: minimize it so screenshots, clicks and keys reach the desktop.
+    /// You took over: a screen corner always stops it; moving the mouse yourself (or Esc twice on
+    /// Windows) stops a live run.
+    fn taken_over(&self) -> bool {
+        self.d.in_corner() || (self.live && self.d.user_took_over())
+    }
+
     async fn make_room(&self) {
         if self.live && WINDOW_UP.swap(false, Ordering::Relaxed) {
             ui_send(json!({"event": "__hide"}));
@@ -958,7 +964,7 @@ async fn agent(cx: &mut Ctx<'_>, client: &Client, spec: &Spec, said: &str, t0: I
                     println!("  stopped: {MAX_COMMANDS} commands per turn");
                     break;
                 }
-                if cx.d.in_corner() {
+                if cx.taken_over() {
                     stopped = true;
                     break;
                 }
@@ -987,7 +993,7 @@ async fn agent(cx: &mut Ctx<'_>, client: &Client, spec: &Spec, said: &str, t0: I
                    "reply_ms": t_turn.elapsed().as_millis() as u64}),
         );
         if stopped {
-            println!("  STOPPED: mouse in a screen corner");
+            println!("  STOPPED: you took over (moved the mouse, a screen corner, or Esc twice)");
             return Ok(("kill_switch", String::new()));
         }
         if interrupted {
@@ -1014,8 +1020,8 @@ async fn agent(cx: &mut Ctx<'_>, client: &Client, spec: &Spec, said: &str, t0: I
         let (t, mut frames, mut still) = (Instant::now(), *cx.d.frames.lock().unwrap(), Instant::now());
         while t.elapsed() < Duration::from_secs(3) {
             tokio::time::sleep(Duration::from_millis(50)).await;
-            if cx.d.in_corner() {
-                println!("  STOPPED: mouse in a screen corner");
+            if cx.taken_over() {
+                println!("  STOPPED: you took over (moved the mouse, a screen corner, or Esc twice)");
                 return Ok(("kill_switch", String::new()));
             }
             while let Ok(ev) = cx.events.try_recv() {
@@ -1168,7 +1174,7 @@ pub async fn run(args: &[String]) -> Result<()> {
         None => println!("kill switch: pointer not seen yet (it shows up once the mouse moves)"),
     }
     println!(
-        "{}. Kill switch: move the mouse into any screen corner.",
+        "{}. To stop it, move the mouse (or into a screen corner).",
         if live { "LIVE: commands really run" } else { "DRY-RUN: nothing is clicked (add --live to act)" }
     );
 
@@ -1463,6 +1469,7 @@ async fn handle(cx: &mut Ctx<'_>, client: &Client, spec: &Spec, said: &str, unde
         cx.log.event(cx.req, "end", json!({"request": said, "how": "kill_switch_already_on"}));
         return;
     }
+    cx.d.arm();
     let quick = instant(said, cx.last_scroll.filter(|(_, at)| at.elapsed() < Duration::from_secs(15)).map(|(n, _)| n));
     let replay = quick.clone().or_else(|| cx.memory.replay(said).filter(|_| !(cx.live && cx.memory.rephrase_of_last(said, unix_ms()))));
     let u = match (&replay, understood) {

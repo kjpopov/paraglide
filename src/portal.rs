@@ -28,6 +28,8 @@ pub struct Desktop {
     pub cursor: Cursor,
     /// Where we last put the pointer, so our own moves don't trip the corner kill switch.
     pub moved_to: Mutex<(f64, f64)>,
+    /// When we last moved it: GNOME reports our own moves late.
+    moved_at: Mutex<Instant>,
 }
 
 fn token_path() -> std::path::PathBuf {
@@ -82,11 +84,12 @@ impl Desktop {
                 eprintln!("pipewire: {e:#}");
             }
         });
-        Ok(Self { rd, session, node, logical, latest, frames, cursor, moved_to: Mutex::new((-1.0, -1.0)) })
+        Ok(Self { rd, session, node, logical, latest, frames, cursor, moved_to: Mutex::new((-1.0, -1.0)), moved_at: Mutex::new(Instant::now()) })
     }
 
     pub async fn move_to(&self, x: f64, y: f64) -> Result<()> {
         *self.moved_to.lock().unwrap() = (x, y);
+        *self.moved_at.lock().unwrap() = Instant::now();
         Ok(self.rd.notify_pointer_motion_absolute(&self.session, self.node, x, y, Default::default()).await?)
     }
 
@@ -100,6 +103,24 @@ impl Desktop {
         // GNOME reports positions a few pixels off ours (and late), so "ours" is generous.
         let ours = (mx - x as f64).abs() < 20.0 && (my - y as f64).abs() < 20.0;
         near(x, w) && near(y, h) && !ours
+    }
+
+    /// A request starts: the pointer's position now counts as ours.
+    pub fn arm(&self) {
+        if let Some((x, y)) = *self.cursor.lock().unwrap() {
+            *self.moved_to.lock().unwrap() = (x as f64, y as f64);
+        }
+    }
+
+    /// Did the user move the mouse since we last did? (Wayland lets no app read the keyboard, so
+    /// on Linux the mouse is how you take over.)
+    pub fn user_took_over(&self) -> bool {
+        if self.moved_at.lock().unwrap().elapsed() < Duration::from_millis(400) {
+            return false;
+        }
+        let Some((x, y)) = *self.cursor.lock().unwrap() else { return false };
+        let (mx, my) = *self.moved_to.lock().unwrap();
+        mx >= 0.0 && ((mx - x as f64).abs() > 40.0 || (my - y as f64).abs() > 40.0)
     }
 
     /// Press and release one X keysym.
