@@ -1,0 +1,25 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" role="img" aria-label="Paraglide">
+  <!-- Paraglide: a paraglider whose lines become a voice waveform, gliding over a cursor.
+       Redrawn as a vector from a Gemini-generated design. -->
+  <g fill="none" stroke="#1E2050" stroke-width="12" stroke-linecap="round">
+    <!-- suspension lines from the canopy into the waveform -->
+    <path d="M86 184 L151 268 V287"/>
+    <path d="M134 156 L171 246 V300"/>
+    <path d="M196 140 L213 246 V300"/>
+    <path d="M256 132 V310"/>
+    <path d="M316 140 L298 246 V294"/>
+    <path d="M378 156 L340 246 V300"/>
+    <path d="M426 184 L361 268 V287"/>
+    <!-- free waveform bars -->
+    <path d="M192 213 V318"/>
+    <path d="M234 234 V294"/>
+    <path d="M277 209 V320"/>
+    <path d="M319 221 V310"/>
+  </g>
+  <!-- canopy -->
+  <path d="M66 184 C 110 100, 180 64, 256 64 C 332 64, 402 100, 446 184
+           C 452 196, 440 204, 430 194 C 390 150, 330 128, 256 128
+           C 182 128, 122 150, 82 194 C 72 204, 60 196, 66 184 Z" fill="#FF6B00"/>
+  <!-- cursor -->
+  <path d="M232 342 V438 L256 416 L273 454 L292 446 L275 408 L307 405 Z" fill="#1E2050" stroke="#1E2050" stroke-width="4" stroke-linejoin="round"/>
+</svg>

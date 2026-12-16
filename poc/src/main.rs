@@ -6,6 +6,7 @@ mod latency;
 mod memory;
 mod routing;
 mod run;
+mod ui;
 mod verify;
 mod llm;
 mod portal;
@@ -17,6 +18,10 @@ async fn main() -> Result<()> {
     // Keys: environment first, then the nearest .env (searched upward), then the keyring.
     let _ = dotenvy::dotenv();
     let args: Vec<String> = std::env::args().skip(1).collect();
+    if args.first().map(String::as_str) == Some("ui") {
+        // The window takes this (main) thread; the agent gets its own runtime.
+        return tokio::task::block_in_place(|| ui::main(args[1..].to_vec()));
+    }
     match args.first().map(String::as_str) {
         Some("portal") => portal::selftest(&args[1..]).await,
         Some("accuracy") => accuracy::run(&args[1..]).await,
@@ -32,6 +37,6 @@ async fn main() -> Result<()> {
             }
             Ok(())
         }
-        _ => bail!("usage: paraglide-poc run [--live] [--planner vendor:model] [--whisper base|small] | stats | portal [--click X Y] | accuracy vendor:model ... | latency [--stt a,b] [--planner a,b] [--endpoint MS] | split [take.wav] | routing [--llm a,b] [--repeats N] | models vendor"),
+        _ => bail!("usage: paraglide-poc ui [--live] | run [--live] [--planner vendor:model] [--whisper base|small] | stats | portal [--click X Y] | accuracy vendor:model ... | latency [--stt a,b] [--planner a,b] [--endpoint MS] | split [take.wav] | routing [--llm a,b] [--repeats N] | models vendor"),
     }
 }

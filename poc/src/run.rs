@@ -428,6 +428,24 @@ fn unix_ms() -> u64 {
 /// ~/.local/state/paraglide/logs/<unix time>/ with events.jsonl plus each request's audio (NNN.wav)
 /// and screenshots (NNN-turnT.jpg). It holds what you said and what was on screen, so it stays on
 /// this machine and never goes in git.
+/// The window (`ui`), when there is one: it receives every logged event, and sends typed requests.
+// ponytail: process-wide, one session per process; pass handles if there are ever two.
+pub static UI: std::sync::OnceLock<std::sync::mpsc::Sender<Value>> = std::sync::OnceLock::new();
+static TYPED: std::sync::OnceLock<UnboundedSender<Event>> = std::sync::OnceLock::new();
+
+pub fn ui_send(v: Value) {
+    if let Some(tx) = UI.get() {
+        let _ = tx.send(v);
+    }
+}
+
+/// A request typed in the window (also "y"/"n" for a confirmation).
+pub fn send_typed(text: String) {
+    if let Some(tx) = TYPED.get() {
+        let _ = tx.send(Event::Typed(text));
+    }
+}
+
 struct Log {
     dir: PathBuf,
     file: File,
@@ -446,6 +464,7 @@ impl Log {
         data["req"] = json!(req);
         data["event"] = json!(event);
         let _ = (&self.file).write_all(format!("{data}\n").as_bytes());
+        ui_send(data);
     }
 
     /// Save a file next to events.jsonl and return its name for the event.
@@ -489,7 +508,7 @@ open \"App name or website\"\n\
 done \"short summary\"   (only when the screenshot shows the request is complete)\n\
 Rules:\n\
 - Look before acting: act only on what this screenshot shows. If the app you need is not in front, open or switch to it first. \
-Never type into a terminal unless the user asked for it.\n\
+Never type into a terminal unless the user asked for it. Ignore the small window titled Paraglide: that is you.\n\
 - The web browser here is {browser}. To find information, type the search words (not a website address) into the browser's \
 address bar and press enter: the results page usually shows the answer. Go to a website only when the user names it.\n\
 - Write only the steps you can take on this screen. After a click that opens or changes something, stop: you will get a new screenshot.\n\
@@ -630,6 +649,7 @@ impl Ctx<'_> {
         if risky {
             println!("  ! risky: {cmd:?}{}", if flagged { " (flagged by the model)" } else { "" });
             if self.live {
+                self.log.event(self.req, "ask", json!({"line": line, "cmd": format!("{cmd:?}")}));
                 let ok = self.confirm().await;
                 confirmed = json!(ok);
             } else {
@@ -869,6 +889,7 @@ pub async fn run(args: &[String]) -> Result<()> {
     );
 
     let (tx, mut events) = unbounded_channel();
+    let _ = TYPED.set(tx.clone());
     let listener = Listener::start(tx.clone())?;
     std::thread::spawn(move || {
         for line in std::io::stdin().lock().lines() {
