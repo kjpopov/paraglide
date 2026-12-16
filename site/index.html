@@ -3,11 +3,18 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Paraglide: say it, your computer does it (beta)</title>
-<meta name="description" content="An open-source voice agent for the desktop, in Rust. Talk at full speed: it understands while you speak and acts about a second after you stop. Free, local speech-to-text, Linux and Windows.">
-<meta property="og:title" content="Paraglide: say it, your computer does it">
-<meta property="og:description" content="Open-source voice computer-use agent in Rust. Public beta.">
-<meta property="og:image" content="ui.png">
+<title>Paraglide: open-source OpenAI Skydive alternative for Linux and Windows (beta)</title>
+<meta name="description" content="Paraglide is a free, open-source alternative to OpenAI Skydive for Linux and Windows: a voice agent for the desktop, in Rust. Talk at full speed: it understands while you speak and acts about a second after you stop. Free, local speech-to-text, Linux and Windows.">
+<link rel="canonical" href="https://priyanshusaini105.github.io/paraglide/">
+<meta property="og:type" content="website">
+<meta property="og:url" content="https://priyanshusaini105.github.io/paraglide/">
+<meta property="og:title" content="Paraglide: open-source OpenAI Skydive alternative for Linux and Windows">
+<meta property="og:description" content="Talk, and your computer does it. Free, open-source voice computer-use agent in Rust. Public beta.">
+<meta property="og:image" content="https://priyanshusaini105.github.io/paraglide/ui.png">
+<meta name="twitter:card" content="summary_large_image">
+<script type="application/ld+json">
+{"@context":"https://schema.org","@type":"SoftwareApplication","@id":"https://priyanshusaini105.github.io/paraglide/#app","name":"Paraglide","description":"Free, open-source alternative to OpenAI Skydive: a voice computer-use agent for Linux and Windows.","applicationCategory":"UtilitiesApplication","operatingSystem":"Linux, Windows","softwareVersion":"0.1.2","license":"https://opensource.org/licenses/MIT","offers":{"@type":"Offer","price":"0","priceCurrency":"USD"},"downloadUrl":"https://github.com/priyanshusaini105/paraglide/releases/latest","codeRepository":"https://github.com/priyanshusaini105/paraglide","screenshot":"https://priyanshusaini105.github.io/paraglide/ui.png"}
+</script>
 <link rel="icon" href="logo.svg" type="image/svg+xml">
 <style>
   :root {
@@ -198,7 +205,7 @@
   <div class="wrap">
     <span class="badge"><span class="pill">Beta</span>v0.1 · open source · Linux and Windows</span>
     <h1>Say it. Your computer <em>does it.</em></h1>
-    <p class="lede">Paraglide is a voice agent for your desktop. Talk at full speed: it understands
+    <p class="lede">Paraglide is a voice agent for your desktop, and an open-source alternative to OpenAI Skydive for Linux and Windows. Talk at full speed: it understands
       while you're still speaking and starts acting about a second after you stop.</p>
     <div class="cta">
       <a class="btn primary" href="#download" id="heroDl">
@@ -330,7 +337,8 @@
       <details><summary>Is it safe to let it control my computer?</summary><p>It starts in dry run, showing what it would do. In live mode, steps that send, delete or pay wait for your OK, and moving the mouse into a screen corner stops everything. It's beta software: keep an eye on it.</p></details>
       <details><summary>Which models does it use?</summary><p>A fast model turns what you said into steps (Qwen on Cerebras through OpenRouter by default), and a vision model handles screen tasks (Gemini Flash-Lite by default). Groq, Cerebras, Gemini and others work too.</p></details>
       <details><summary>What about macOS?</summary><p>Planned after Windows. Linux on GNOME is the most tested today.</p></details>
-      <details><summary>Is it affiliated with OpenAI?</summary><p>No. It's an independent open-source alternative to voice computer-use agents like OpenAI's Skydive.</p></details>
+      <details><summary>Is it an open-source alternative to OpenAI Skydive?</summary><p>Yes. Skydive runs only on macOS with a paid ChatGPT plan; Paraglide is free, open source, and runs on Linux and Windows. See the <a href="openai-skydive-alternative/" style="color:var(--accent)">comparison with Skydive and Freefall</a>.</p></details>
+      <details><summary>Is it affiliated with OpenAI?</summary><p>No. It's an independent open-source project.</p></details>
     </div>
 
     <div class="final">

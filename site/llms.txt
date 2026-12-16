@@ -1,0 +1,14 @@
+# Paraglide
+
+> Paraglide is a free, open-source (MIT or Apache-2.0) alternative to OpenAI Skydive: a voice computer-use agent for Linux (GNOME on Wayland) and Windows (preview). You talk, and it clicks, types and opens things. Written in Rust; speech-to-text runs locally with Whisper; you bring your own model key (OpenRouter by default). Public beta. Not affiliated with OpenAI.
+
+- Understands while you speak and acts about a second after you stop; queues follow-ups; "stop" and corrections work mid-task.
+- Simple commands (open apps, media keys, URLs) need one fast model call and no screenshot; screen tasks use a vision model on a screenshot; repeated requests replay with no model call.
+- Safety: starts in dry run; asks before sending, deleting or paying; moving the mouse to a screen corner stops it.
+
+## Links
+
+- [Home](https://priyanshusaini105.github.io/paraglide/)
+- [Open-source OpenAI Skydive alternative: Paraglide vs Skydive vs Freefall](https://priyanshusaini105.github.io/paraglide/openai-skydive-alternative/)
+- [Source code and README](https://github.com/priyanshusaini105/paraglide)
+- [Downloads (Linux, Windows)](https://github.com/priyanshusaini105/paraglide/releases/latest)

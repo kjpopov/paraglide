@@ -1,0 +1,4 @@
+User-agent: *
+Allow: /
+
+Sitemap: https://priyanshusaini105.github.io/paraglide/sitemap.xml

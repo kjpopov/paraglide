@@ -1,0 +1,148 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Open-source OpenAI Skydive alternative for Linux and Windows: Paraglide</title>
+<meta name="description" content="OpenAI Skydive only runs on macOS with a ChatGPT Pro plan. Paraglide is a free, open-source Skydive alternative for Linux and Windows: talk, and it clicks and types for you. Compared with Skydive and Freefall.">
+<link rel="canonical" href="https://priyanshusaini105.github.io/paraglide/openai-skydive-alternative/">
+<meta property="og:type" content="article">
+<meta property="og:title" content="Open-source OpenAI Skydive alternative for Linux and Windows">
+<meta property="og:description" content="Paraglide vs OpenAI Skydive vs Freefall: platforms, price, privacy and speed.">
+<meta property="og:url" content="https://priyanshusaini105.github.io/paraglide/openai-skydive-alternative/">
+<meta property="og:image" content="https://priyanshusaini105.github.io/paraglide/ui.png">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="icon" href="../logo.svg" type="image/svg+xml">
+<script type="application/ld+json">
+{"@context":"https://schema.org","@graph":[
+ {"@type":"Article","headline":"Open-source OpenAI Skydive alternative for Linux and Windows","dateModified":"2026-12-16","author":{"@type":"Person","name":"priyanshusaini105","url":"https://github.com/priyanshusaini105"},"about":{"@id":"https://priyanshusaini105.github.io/paraglide/#app"}},
+ {"@type":"FAQPage","mainEntity":[
+  {"@type":"Question","name":"Is there an open-source alternative to OpenAI Skydive?","acceptedAnswer":{"@type":"Answer","text":"Yes. Paraglide is a free, open-source (MIT or Apache-2.0) voice computer-use agent for Linux and Windows. Freefall is another open-source option, focused on macOS."}},
+  {"@type":"Question","name":"Does OpenAI Skydive work on Linux or Windows?","acceptedAnswer":{"@type":"Answer","text":"No. At launch Skydive is a ChatGPT desktop feature for macOS 26 or later only. Paraglide runs on Linux (GNOME on Wayland) and, as a preview, on Windows 10 and 11."}},
+  {"@type":"Question","name":"Is Paraglide free?","acceptedAnswer":{"@type":"Answer","text":"The app is free and open source. You bring your own model key (OpenRouter by default) and pay that provider per request; most requests take one small model call."}},
+  {"@type":"Question","name":"What is the difference between Paraglide and Freefall?","acceptedAnswer":{"@type":"Answer","text":"Both are open-source Skydive alternatives. Freefall is built for macOS (Swift with a Python brain), with Windows and Linux in preview. Paraglide is a single Rust program built Linux-first, with speech-to-text running locally on your GPU."}}
+ ]}
+]}
+</script>
+<style>
+  :root { --bg:#F7F8FB; --surface:#fff; --border:#E4E7EF; --text:#12142B; --text-2:#565A75; --brand:#1E2050; --accent:#E85D04; --accent-soft:#FFF1E7; --ok:#15803D;
+    --font: Inter, "Segoe UI", "Adwaita Sans", Cantarell, system-ui, sans-serif; }
+  * { box-sizing: border-box; margin: 0; }
+  body { font: 17px/1.65 var(--font); color: var(--text); background: var(--bg); }
+  a { color: var(--accent); }
+  .wrap { width: min(820px, calc(100% - 40px)); margin: 0 auto; }
+  nav { border-bottom: 1px solid var(--border); background: var(--surface); }
+  nav .wrap { display: flex; align-items: center; gap: 10px; height: 60px; }
+  nav a.brand { display: flex; align-items: center; gap: 10px; font-weight: 700; color: var(--text); text-decoration: none; }
+  nav a.brand img { width: 30px; height: 30px; }
+  nav .pill, .pill { background: var(--accent-soft); color: var(--accent); font-size: 12px; font-weight: 700; padding: 2px 8px; border-radius: 99px; }
+  nav .go { margin-left: auto; font-weight: 600; }
+  main { padding: 48px 0 72px; }
+  h1 { font-size: clamp(30px, 5vw, 44px); line-height: 1.15; letter-spacing: -.02em; margin: 10px 0 16px; }
+  h2 { font-size: 26px; letter-spacing: -.01em; margin: 44px 0 12px; }
+  h3 { font-size: 19px; margin: 24px 0 6px; }
+  p, ul, ol { margin: 0 0 14px; color: var(--text-2); }
+  li { margin: 4px 0; }
+  strong { color: var(--text); }
+  .meta { font-size: 14px; color: var(--text-2); }
+  .answer { background: var(--surface); border: 1px solid var(--border); border-left: 4px solid var(--accent); border-radius: 12px; padding: 18px 20px; margin: 22px 0; }
+  .answer p { margin: 0; color: var(--text); }
+  .scroll { overflow-x: auto; margin: 16px 0; border: 1px solid var(--border); border-radius: 12px; background: var(--surface); }
+  table { border-collapse: collapse; width: 100%; font-size: 15px; min-width: 640px; }
+  th, td { text-align: left; padding: 11px 14px; border-bottom: 1px solid var(--border); vertical-align: top; }
+  thead th { background: #F1F3F8; font-size: 14px; }
+  tbody tr:last-child td { border-bottom: 0; }
+  td:first-child { font-weight: 600; color: var(--text); }
+  .cta { display: flex; gap: 12px; flex-wrap: wrap; margin: 26px 0; }
+  .btn { display: inline-block; padding: 12px 20px; border-radius: 10px; font-weight: 600; text-decoration: none; border: 1px solid var(--border); background: var(--surface); color: var(--text); }
+  .btn.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+  details { background: var(--surface); border: 1px solid var(--border); border-radius: 10px; padding: 14px 18px; margin: 10px 0; }
+  summary { font-weight: 600; cursor: pointer; }
+  details p { margin: 10px 0 0; }
+  footer { border-top: 1px solid var(--border); padding: 24px 0; font-size: 14px; color: var(--text-2); }
+</style>
+</head>
+<body>
+<nav><div class="wrap">
+  <a class="brand" href="../"><img src="../logo.svg" alt="" width="30" height="30">Paraglide</a><span class="pill">Beta</span>
+  <a class="go" href="../#download">Download</a>
+</div></nav>
+
+<main><article class="wrap">
+  <p class="meta">Comparison · Last updated 16 December 2026</p>
+  <h1>The open-source OpenAI Skydive alternative for Linux and Windows</h1>
+
+  <div class="answer"><p><strong>Paraglide</strong> is a free, open-source alternative to OpenAI Skydive. You talk,
+  and it clicks, types and opens things on your computer. Skydive needs a Mac on macOS 26 and a ChatGPT Pro
+  or Business plan. Paraglide runs on <strong>Linux</strong> (GNOME on Wayland) and, as a preview,
+  <strong>Windows 10 and 11</strong>, with your own model key.</p></div>
+
+  <p>OpenAI launched Skydive on 14 December 2026 as a ChatGPT desktop feature: it watches your screen,
+  listens to you, and operates the computer with its own cursor. It's fast and polished, but it's closed,
+  Mac-only, tied to paid ChatGPT plans, and not offered on Pro plans in the EEA, UK or Switzerland.
+  If you're on Linux or Windows, or you want to see and change the code, you need an open-source
+  alternative.</p>
+
+  <div class="cta">
+    <a class="btn primary" href="https://github.com/priyanshusaini105/paraglide/releases/latest">Download Paraglide (Linux, Windows)</a>
+    <a class="btn" href="https://github.com/priyanshusaini105/paraglide">Source on GitHub</a>
+  </div>
+
+  <h2>Paraglide vs OpenAI Skydive vs Freefall</h2>
+  <p>Three voice-and-screen agents side by side. Skydive details come from OpenAI's launch material;
+  Freefall's from <a href="https://github.com/walidboulanouar/freefall">its README</a>.</p>
+  <div class="scroll"><table>
+    <thead><tr><th></th><th>Paraglide</th><th>OpenAI Skydive</th><th>Freefall</th></tr></thead>
+    <tbody>
+      <tr><td>Source</td><td>Open source (MIT or Apache-2.0)</td><td>Closed</td><td>Open source (MIT)</td></tr>
+      <tr><td>Platforms</td><td>Linux (GNOME, Wayland); Windows preview</td><td>macOS 26+ only</td><td>macOS 14+ on Apple silicon; Windows and Linux preview</td></tr>
+      <tr><td>Price</td><td>Free app; you pay your model provider per use</td><td>ChatGPT Pro or Business Premium, with a weekly hours allowance</td><td>Free app; you pay your model provider per use</td></tr>
+      <tr><td>Models</td><td>Any via OpenRouter, Groq, Cerebras, Gemini</td><td>OpenAI's own, not selectable</td><td>OpenAI, Anthropic, Gemini, OpenRouter or local</td></tr>
+      <tr><td>Speech-to-text</td><td>Local Whisper on your GPU; audio never leaves the computer</td><td>Raw audio sent to OpenAI's model</td><td>Streams your voice to the model</td></tr>
+      <tr><td>How it sees the screen</td><td>Screenshot only when a task needs the screen; simple commands run without one</td><td>Continuous live video of the desktop</td><td>Streams the screen</td></tr>
+      <tr><td>Built with</td><td>One Rust program</td><td>ChatGPT desktop app</td><td>Swift app with a Python brain</td></tr>
+      <tr><td>Safety</td><td>Starts in dry run; asks before sending, deleting or paying; screen corner stops it</td><td>Safety monitors; pauses before sending or deleting; Esc twice stops it</td><td>Safety gate with confirmation; Esc twice stops it; touching the mouse pauses it</td></tr>
+      <tr><td>Status</td><td>Public beta</td><td>Generally available</td><td>Released</td></tr>
+    </tbody>
+  </table></div>
+
+  <h2>Why Paraglide</h2>
+  <h3>It keeps up with how you talk</h3>
+  <p>It starts understanding while you're still speaking, and acts about a second after you stop.
+  Say the next thing while it works and it queues it; say "stop" or "no wait, Brave instead" and it corrects course.</p>
+  <h3>Most requests don't need a screenshot</h3>
+  <p>"Open Spotify", "next song", "new tab" become direct commands from one fast model call (about 0.75 s).
+  The screen agent only runs when something has to be found on screen, and repeated requests replay with no model call at all.</p>
+  <h3>Your voice stays on your computer</h3>
+  <p>Whisper runs locally on your GPU (about 130 ms per sentence). Only the text of your request, and a screenshot
+  for screen tasks, go to the model you picked. Logs stay in a local folder.</p>
+
+  <h2>OpenAI Skydive alternative for Linux</h2>
+  <p>Paraglide is built Linux-first. On GNOME with Wayland it uses the desktop portal for screen capture and input,
+  so it works without X11 hacks or root. It needs PipeWire, WebKitGTK 4.1 and a Vulkan GPU driver; the release
+  build is made on Ubuntu 24.04. Download the <code>.tar.gz</code>, add the speech model and your key, and run it.</p>
+
+  <h2>OpenAI Skydive alternative for Windows</h2>
+  <p>The Windows 10/11 build is a preview: screen capture, mouse and keys and the microphone are in place and the
+  build is tested in CI, but it hasn't had much real-world use yet. It needs a Vulkan-capable GPU driver and the
+  WebView2 runtime (built into Windows 11). Reports are welcome on GitHub.</p>
+
+  <h2>How to get started</h2>
+  <ol>
+    <li>Download the build for your system from the <a href="https://github.com/priyanshusaini105/paraglide/releases/latest">releases page</a> and unpack it.</li>
+    <li>Put the Whisper speech model <code>ggml-small.bin</code> in its <code>models/</code> folder.</li>
+    <li>Set your OpenRouter API key (<a href="https://github.com/priyanshusaini105/paraglide#your-api-key">how</a>).</li>
+    <li>Run <code>paraglide</code>. It opens in dry run; <code>paraglide ui --live</code> really clicks and types.</li>
+  </ol>
+
+  <h2>Questions</h2>
+  <details><summary>Is there an open-source alternative to OpenAI Skydive?</summary><p>Yes. Paraglide is a free, open-source voice computer-use agent for Linux and Windows. Freefall is another open-source option, focused on macOS.</p></details>
+  <details><summary>Does OpenAI Skydive work on Linux or Windows?</summary><p>No. At launch Skydive is a ChatGPT desktop feature for macOS 26 or later only.</p></details>
+  <details><summary>Is Paraglide free?</summary><p>The app is free and open source. You bring your own model key and pay that provider per request; most requests take one small model call.</p></details>
+  <details><summary>Paraglide or Freefall?</summary><p>On a Mac, Freefall is the more mature choice today. On Linux, Paraglide is built for it from the start. On Windows both are previews.</p></details>
+  <details><summary>Is Paraglide made by OpenAI?</summary><p>No. Paraglide is an independent open-source project, not affiliated with OpenAI. Skydive is OpenAI's product.</p></details>
+</article></main>
+
+<footer><div class="wrap">Paraglide · open source (MIT or Apache-2.0) · <a href="../">Home</a> · <a href="https://github.com/priyanshusaini105/paraglide">GitHub</a> · Not affiliated with OpenAI.</div></footer>
+</body>
+</html>

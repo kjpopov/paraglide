@@ -6,7 +6,8 @@
 
 <p align="center">
   Say what you want. Your computer does it.<br>
-  An open-source voice computer-use agent, in Rust, built for speed.
+  The open-source OpenAI Skydive alternative for Linux and Windows:<br>
+  a voice computer-use agent, in Rust, built for speed.
 </p>
 
 <p align="center">

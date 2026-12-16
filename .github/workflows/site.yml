@@ -23,7 +23,7 @@ jobs:
       url: ${{ steps.deploy.outputs.page_url }}
     steps:
       - uses: actions/checkout@v4
-      - run: mkdir _site && cp site/index.html assets/logo.svg assets/ui.png assets/architecture.svg _site/
+      - run: mkdir _site && cp -r site/. _site/ && cp assets/logo.svg assets/ui.png assets/architecture.svg _site/
       - uses: actions/upload-pages-artifact@v5
       - id: deploy
         uses: actions/deploy-pages@v5
