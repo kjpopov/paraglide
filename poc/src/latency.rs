@@ -258,7 +258,7 @@ pub async fn run(args: &[String]) -> Result<()> {
                 errs.push(wer(&c.truth, &text));
                 heard_log += &format!("{stt}\t{}\t{text}\n", c.name);
             }
-            println!("| `{stt}` (CPU, 6 threads) | in-process | {:.0} / {:.0} ms | {:.0}% | {:.1} s |", pct(&lat, 0.5), pct(&lat, 0.95), errs.iter().sum::<f64>() / errs.len() as f64 * 100.0, load.as_secs_f64());
+            println!("| `{stt}` ({}) | in-process | {:.0} / {:.0} ms | {:.0}% | {:.1} s |", if cfg!(feature = "gpu") { "GPU, Vulkan" } else { "CPU, 6 threads" }, pct(&lat, 0.5), pct(&lat, 0.95), errs.iter().sum::<f64>() / errs.len() as f64 * 100.0, load.as_secs_f64());
             stt_lat.push((stt.clone(), lat));
         } else {
             for warm in [false, true] {

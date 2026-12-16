@@ -19,4 +19,6 @@ tokio = { version = "1.54.2", features = ["full"] }
 whisper-rs = "0.16.0"
 
 [features]
+default = ["gpu"]
+# Local Whisper on the GPU through Vulkan (279 ms vs 2.5 s on CPU for whisper small). Build without: --no-default-features
 gpu = ["whisper-rs/vulkan"]

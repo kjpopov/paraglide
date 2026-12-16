@@ -73,6 +73,8 @@ Test: 10 recorded voice commands (`voice/`, Bluetooth headset, not committed). E
 | Groq `whisper-large-v3-turbo`, connection kept open | **420 / 527 ms** | 66% |
 | local whisper.cpp `base`, CPU (6 threads) | 704 / 744 ms | 85% |
 | local whisper.cpp `small`, CPU (6 threads) | 2505 / 2797 ms | **30%** |
+| local whisper.cpp `base`, **GPU** (Vulkan, RTX 2050) | **119 / 137 ms** | 85% |
+| local whisper.cpp `small`, **GPU** (Vulkan, RTX 2050) | **279 / 306 ms** | **30%** |
 
 \*The word error rates are **not valid**. The Bluetooth headset dropped the first words of several takes while it woke up. For example, "open a new tab and go to github dot com" contains only "...and go to GitHub". Its call-quality 16 kHz audio also hurts. Latency is valid; accuracy needs a re-recording with the mic already open.
 
@@ -96,13 +98,13 @@ Test: 10 recorded voice commands (`voice/`, Bluetooth headset, not committed). E
 Findings:
 - **The planner is the biggest wait** (1.1–1.6 s, more than half the total). VAD and STT together are about 0.85 s. Input is 5.5 ms.
 - **Keeping the connection open saves about 90 ms** per STT call (510 → 420 ms), matching the ~100 ms TLS cost measured on this network.
-- **Local Whisper on CPU loses to Groq**: base is faster but much worse; small is better but takes 2.5 s. The GPU (Vulkan) build is untested.
+- **Local Whisper on the GPU beats Groq**: `small` through Vulkan takes 279 ms vs Groq's 420 ms, with the best accuracy of the lot, and it is free and private. On the CPU it takes 2.5 s, so GPU is the default build (`--no-default-features` for CPU only).
 - A 200 ms threshold cut no one off on these short commands and saves about 100 ms. Longer requests with pauses still need testing.
 
 ## Phase 2 decisions (proposed)
 
 1. **Jev-first routing.** Fast-path rules (~1 ms) → Jev chooses from the accessibility element list with no image (~0.6 s) → Jev box on the screenshot for named text targets (~1.0 s) → an LLM planner only for multi-step plans, typing and icons (GPT-5.6 Luna or Gemini 3.5 Flash-Lite, ~1.4–1.7 s). Jev also answers the quick yes/no checks: risk, request complete, step done.
-2. **STT:** Groq `whisper-large-v3-turbo` over a kept-open connection, pending a fair accuracy re-test. Local GPU Whisper stays an option for privacy.
+2. **STT:** local whisper.cpp `small` on the GPU (Vulkan): 279 ms, free, private. Groq `whisper-large-v3-turbo` (420 ms warm) is the fallback for machines without a usable GPU. Accuracy still needs the one-take re-recording (`scripts/record_take.sh`).
 3. **VAD:** Silero via `silero-vad-crs`, with a 300 ms silence threshold to start (200 ms for fast-path matches).
 4. **Wayland:** the portal route works (question 1).
 5. **Not Groq for vision.** Its only vision model can't click accurately, and the free tier's daily token limit is too small.

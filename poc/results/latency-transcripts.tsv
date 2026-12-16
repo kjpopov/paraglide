@@ -1,13 +1,3 @@
-groq:whisper-large-v3-turbo	cmd01.wav	Hullf, hey folks.
-groq:whisper-large-v3-turbo	cmd02.wav	Scroll down.
-groq:whisper-large-v3-turbo	cmd03.wav	Presenters
-groq:whisper-large-v3-turbo	cmd04.wav	Go back.
-groq:whisper-large-v3-turbo	cmd05.wav	They had a little.
-groq:whisper-large-v3-turbo	cmd06.wav	Click the search box.
-groq:whisper-large-v3-turbo	cmd07.wav	It's for the weather tomorrow.
-groq:whisper-large-v3-turbo	cmd08.wav	and go to GitHub.
-groq:whisper-large-v3-turbo	cmd09.wav	Finally, download folder.
-groq:whisper-large-v3-turbo	cmd10.wav	Close, Digg.
 local:base	cmd01.wav	and take folks.
 local:base	cmd02.wav	Scroll down.
 local:base	cmd03.wav	Present to you.
