@@ -70,7 +70,7 @@ pub async fn run(args: &[String]) -> Result<()> {
     std::fs::create_dir_all("results")?;
     let mut summary = Vec::new();
     for spec in &specs {
-        let file = format!("results/accuracy-{}.jsonl", spec.label().replace(['/', ':'], "_"));
+        let file = format!("results/accuracy-{}-{:?}.jsonl", spec.label().replace(['/', ':'], "_"), spec.coords);
         let mut out = std::fs::File::create(&file)?;
         let (mut hits, mut errors, mut lat, mut dists, mut tin, mut tout) = (0, 0, vec![], vec![], 0u64, 0u64);
         let mut by_kind = std::collections::BTreeMap::<String, (u32, u32)>::new();

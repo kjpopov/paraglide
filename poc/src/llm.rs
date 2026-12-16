@@ -110,7 +110,7 @@ impl Client {
         let mut body = json!({
             "model": spec.model,
             "temperature": 0,
-            "max_tokens": 64,
+            "max_tokens": 256,
             "messages": [
                 {"role": "system", "content": system},
                 {"role": "user", "content": content},
@@ -119,21 +119,42 @@ impl Client {
         if let Some(r) = &spec.route {
             body["provider"] = json!({"order": [r], "allow_fallbacks": false});
         }
-        let key = key(&spec.vendor)?;
-        let t = Instant::now();
-        let resp = self
-            .http
-            .post(format!("{}/chat/completions", base_url(&spec.vendor)?))
-            .bearer_auth(key)
-            .json(&body)
-            .send()
-            .await?;
-        let status = resp.status();
-        let v: Value = resp.json().await?;
-        let latency = t.elapsed();
-        if !status.is_success() {
-            bail!("{status}: {}", v["error"]["message"].as_str().unwrap_or("error"));
+        // Speed over deliberation: switch thinking off where the vendor allows it.
+        match spec.vendor.as_str() {
+            "groq" => body["reasoning_effort"] = json!("none"),
+            "openrouter" => body["reasoning"] = json!({"enabled": false}),
+            _ => {}
         }
+        let key = key(&spec.vendor)?;
+        // Retry rate limits and overloads; only the successful attempt is timed.
+        let mut attempt = 0;
+        let (v, latency) = loop {
+            let t = Instant::now();
+            let resp = self
+                .http
+                .post(format!("{}/chat/completions", base_url(&spec.vendor)?))
+                .bearer_auth(&key)
+                .json(&body)
+                .send()
+                .await?;
+            let status = resp.status();
+            let wait = resp
+                .headers()
+                .get("retry-after")
+                .and_then(|h| h.to_str().ok()?.parse::<f64>().ok())
+                .unwrap_or(2f64.powi(attempt + 1));
+            let v: Value = resp.json().await.unwrap_or(Value::Null);
+            let latency = t.elapsed();
+            if status.is_success() {
+                break (v, latency);
+            }
+            if (status.as_u16() == 429 || status.is_server_error()) && attempt < 6 {
+                attempt += 1;
+                tokio::time::sleep(Duration::from_secs_f64(wait.min(60.0))).await;
+                continue;
+            }
+            bail!("{status}: {}", v["error"]["message"].as_str().unwrap_or("error"));
+        };
         Ok(Reply {
             text: v["choices"][0]["message"]["content"].as_str().unwrap_or_default().to_string(),
             latency,
