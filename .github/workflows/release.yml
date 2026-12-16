@@ -39,8 +39,9 @@ jobs:
         if: runner.os == 'Windows'
         shell: pwsh
         run: |
-          $v = (Invoke-RestMethod https://vulkan.lunarg.com/sdk/latest/windows.txt).Trim()
-          Invoke-WebRequest "https://sdk.lunarg.com/sdk/download/$v/windows/vulkan_sdk.exe" -OutFile vulkan_sdk.exe
+          # Pinned: newer SDKs' shader optimizer rejects whisper.cpp's set_rows shaders (RoundingModeRTE twice).
+          $v = '1.4.309.0'
+          Invoke-WebRequest "https://sdk.lunarg.com/sdk/download/$v/windows/VulkanSDK-$v-Installer.exe" -OutFile vulkan_sdk.exe
           Start-Process ./vulkan_sdk.exe -Wait -ArgumentList '--root','C:\VulkanSDK','--accept-licenses','--default-answer','--confirm-command','install'
           if (-not (Test-Path C:\VulkanSDK\Include\vulkan\vulkan.h)) { throw "Vulkan SDK $v did not install" }
           "VULKAN_SDK=C:\VulkanSDK" >> $env:GITHUB_ENV
