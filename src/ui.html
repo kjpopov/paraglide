@@ -122,10 +122,10 @@
   .bars i { width: 3px; height: 100%; border-radius: 2px; background: var(--accent); animation: bar 1s var(--ease) infinite; }
   .bars i:nth-child(2) { animation-delay: .15s } .bars i:nth-child(3) { animation-delay: .3s } .bars i:nth-child(4) { animation-delay: .45s }
   .hearing .txt { font-style: italic; overflow-wrap: anywhere; }
-  form { display: flex; gap: 10px; align-items: center; padding: 8px 8px 8px 16px; border: 1px solid var(--border); border-radius: 16px; background: var(--surface); box-shadow: var(--shadow); transition: border-color .15s, box-shadow .15s; }
-  form:focus-within { border-color: var(--accent); box-shadow: 0 0 0 4px var(--accent-soft), var(--shadow); }
-  form .mic { color: var(--text-3); } form .mic.on { color: var(--ok); }
-  input { flex: 1; border: 0; outline: 0; background: transparent; font: inherit; font-size: 15px; color: var(--text); min-width: 0; height: 40px; }
+  #composer { display: flex; gap: 10px; align-items: center; padding: 8px 8px 8px 16px; border: 1px solid var(--border); border-radius: 16px; background: var(--surface); box-shadow: var(--shadow); transition: border-color .15s, box-shadow .15s; }
+  #composer:focus-within { border-color: var(--accent); box-shadow: 0 0 0 4px var(--accent-soft), var(--shadow); }
+  #composer .mic { color: var(--text-3); } #composer .mic.on { color: var(--ok); }
+  #composer input { flex: 1; border: 0; outline: 0; background: transparent; font: inherit; font-size: 15px; color: var(--text); min-width: 0; height: 40px; }
   input::placeholder { color: var(--text-3); }
   .send { height: 40px; padding: 0 16px; border-radius: 11px; border: 0; cursor: pointer; display: flex; align-items: center; gap: 6px; font-weight: 600; background: var(--brand); color: #fff; transition: opacity .15s, transform .15s; }
   .send:disabled { opacity: .35; cursor: default; }
@@ -147,6 +147,25 @@
   .btn.primary:hover { filter: brightness(1.06); }
   .modal .hint { margin-top: 10px; }
   .btn:focus-visible { outline: 2px solid var(--accent-line); outline-offset: 2px; }
+
+  /* Settings (a native dialog) */
+  dialog.settings { margin: auto; border: 0; padding: 0; background: transparent; max-width: none; }
+  dialog.settings::backdrop { background: rgba(18,20,43,.4); }
+  dialog.settings .modal { width: min(480px, calc(100vw - 32px)); }
+  .field { display: block; margin-top: 16px; }
+  .field > span { display: block; font-size: 13px; font-weight: 600; margin-bottom: 6px; }
+  .field input[type=password], .field select { width: 100%; height: 42px; padding: 0 12px; border-radius: 10px; border: 1px solid var(--border); background: var(--surface); font: inherit; font-size: 14px; color: var(--text); }
+  .field input:focus-visible, .field select:focus-visible { outline: 2px solid var(--accent-line); border-color: var(--accent); }
+  .field small { display: block; margin-top: 6px; font-size: 12.5px; color: var(--text-3); }
+  .field small.ok { color: var(--ok); } .field small.bad { color: var(--err); }
+  .seg { display: flex; padding: 3px; border-radius: 11px; background: var(--surface-2); gap: 3px; }
+  .seg label { flex: 1; text-align: center; padding: 8px 0; border-radius: 9px; font-size: 13.5px; font-weight: 600; color: var(--text-2); cursor: pointer; }
+  .seg input { position: absolute; opacity: 0; pointer-events: none; }
+  .seg label:has(input:checked) { background: var(--surface); color: var(--text); box-shadow: 0 1px 3px rgba(18,20,43,.12); }
+  .seg label:has(input[value=live]:checked) { color: var(--accent); }
+  .seg label:has(input:focus-visible) { outline: 2px solid var(--accent-line); }
+  .check { display: flex; align-items: center; gap: 10px; margin-top: 16px; font-size: 14px; cursor: pointer; }
+  .check input { width: 18px; height: 18px; accent-color: var(--accent); }
 
   .fatal { margin: 40px auto; max-width: 560px; padding: 16px 18px; border-radius: var(--radius); background: var(--err-soft); color: var(--err); }
   .boot { min-height: calc(100vh - 220px); display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 12px; color: var(--text-2); }
@@ -245,6 +264,7 @@
       <div><h1>Activity</h1></div>
       <span class="sub" id="topSub">Say what you want done, or type it.</span>
       <div class="grow"></div>
+      <button class="wbtn" id="openSettings" aria-label="Settings" title="Settings"><svg class="i" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg></button>
       <button class="wbtn" data-win="minimize" aria-label="Minimize"><svg class="i" viewBox="0 0 24 24"><path d="M5 12h14"/></svg></button>
       <button class="wbtn" data-win="maximize" aria-label="Maximize or restore"><svg class="i" viewBox="0 0 24 24"><rect x="5" y="5" width="14" height="14" rx="2"/></svg></button>
       <button class="wbtn x" data-win="close" aria-label="Close Paraglide"><svg class="i" viewBox="0 0 24 24"><path d="M18 6 6 18M6 6l12 12"/></svg></button>
@@ -262,6 +282,27 @@
   </div>
 </div>
 <div id="modal"></div>
+<dialog class="settings" id="settings" aria-labelledby="setT">
+  <form method="dialog" class="modal" id="setForm">
+    <h2 id="setT">Settings</h2>
+    <p id="setIntro">Changes apply right away.</p>
+    <label class="field"><span>OpenRouter API key</span>
+      <input type="password" id="kKey" autocomplete="off" spellcheck="false" placeholder="sk-or-v1-…">
+      <small id="kState">Kept in your system keyring, never in a file or a log.</small></label>
+    <div class="field"><span>Mode</span>
+      <div class="seg" role="radiogroup" aria-label="Mode"><label><input type="radio" name="mode" value="dry"> Dry run</label><label><input type="radio" name="mode" value="live"> Live</label></div>
+      <small>Dry run shows what it would do. Live really clicks and types; it's for this session only.</small></div>
+    <label class="check"><input type="checkbox" id="kSpeak"> Speak answers aloud</label>
+    <label class="field"><span>Language you speak</span>
+      <select id="kLang">
+        <option value="en">English</option><option value="auto">Detect automatically</option><option value="hi">Hindi</option>
+        <option value="es">Spanish</option><option value="fr">French</option><option value="de">German</option>
+        <option value="pt">Portuguese</option><option value="it">Italian</option><option value="ja">Japanese</option>
+        <option value="zh">Chinese</option><option value="ko">Korean</option><option value="ar">Arabic</option><option value="ru">Russian</option>
+      </select></label>
+    <div class="row"><button class="btn" value="cancel" formnovalidate>Cancel</button><button class="btn primary" value="save">Save</button></div>
+  </form>
+</dialog>
 <div id="hud" aria-live="polite">
   <div class="h-top"><span class="mark" id="hMark"></span><span class="dot" id="hDot"></span><b id="hState">Listening</b><span class="h-tag" id="hTag">Real time</span>
     <span class="h-count"><b id="hTasks">0</b> <span id="hWord">tasks</span> · <b id="hTime">0.0 s</b></span></div>
@@ -330,6 +371,8 @@ window.pg = {
       case 'ignored': S.reqs = S.reqs.filter((r) => r.id !== id); S.working = 0; break;
       case 'ask': S.ask = { id, line: s('line') }; break;
       case 'allow_all': S.allowAll = true; break;
+      case 'settings': S.settings = e; showKeyState(); if (!e.has_key && !window.HUD && !S.askedKey) { S.askedKey = true; openSettings(true); } break;
+      case 'settings_error': $('kState').textContent = s('error'); $('kState').className = 'bad'; if (!window.HUD) openSettings(); break;
       case 'action': {
         S.ask = null;
         const failed = e.error != null || e.confirmed === false;
@@ -462,6 +505,7 @@ document.addEventListener('click', (ev) => {
   if (t.dataset.say) send(t.dataset.say);
   if (t.dataset.win) post({ type: t.dataset.win });
   if (t.dataset.go) { const el = $('r' + t.dataset.go); if (el) { el.scrollIntoView({ block: 'center' }); el.classList.remove('flash'); void el.offsetWidth; el.classList.add('flash'); } }
+  if (t.id === 'openSettings') openSettings();
   if (t.id === 'allow') send($('always')?.checked ? 'always' : 'y');
   if (t.id === 'skip') send('n');
 });
@@ -482,6 +526,28 @@ if (window.HUD) {
   $('hMark').innerHTML = document.querySelector('.brand .mark').innerHTML;
   setInterval(() => { if (S.working) hud(); }, 100);
 }
+function showKeyState() {
+  const k = $('kState'); if (!S.settings) return;
+  k.className = S.settings.has_key ? 'ok' : '';
+  k.textContent = S.settings.has_key ? 'A key is set. Paste a new one to replace it.' : 'Kept in your system keyring, never in a file or a log. Get one at openrouter.ai → Keys.';
+}
+function openSettings(first) {
+  const st = S.settings || {};
+  $('setIntro').textContent = first ? 'Paraglide needs an OpenRouter key to understand you. Paste it once and it is kept for next time.' : 'Changes apply right away.';
+  $('kKey').value = '';
+  document.querySelector(`input[name=mode][value=${S.live ? 'live' : 'dry'}]`).checked = true;
+  $('kSpeak').checked = !!st.speak;
+  $('kLang').value = st.language || 'en';
+  showKeyState();
+  $('settings').showModal();
+  (first ? $('kKey') : $('setForm').querySelector('input[name=mode]:checked')).focus();
+}
+$('settings').addEventListener('close', () => {
+  if ($('settings').returnValue !== 'save') return;
+  post({ type: 'settings', key: $('kKey').value.trim(), live: $('setForm').mode.value === 'live', speak: $('kSpeak').checked, language: $('kLang').value });
+  $('kKey').value = '';
+});
+
 render();
 post({ type: 'ready' });
 </script>

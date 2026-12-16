@@ -96,6 +96,9 @@ pub fn main(args: Vec<String>) -> anyhow::Result<()> {
             let Ok(msg) = serde_json::from_str::<Value>(req.body()) else { return };
             match msg["type"].as_str() {
                 Some("send") => crate::run::send_typed(msg["text"].as_str().unwrap_or_default().to_string()),
+                Some("settings") => {
+                    std::thread::spawn(move || crate::settings::apply(&msg));
+                }
                 Some(t @ ("ready" | "drag" | "close" | "minimize" | "maximize")) => {
                     let _ = p.send_event(json!({"event": format!("__{t}"), "from": who}));
                 }

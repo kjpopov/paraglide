@@ -77,6 +77,10 @@ fn base_url(vendor: &str) -> Result<String> {
 /// Env var first (GROQ_API_KEY ...), then `secret-tool lookup service paraglide provider <vendor>`.
 pub fn key(vendor: &str) -> Result<String> {
     let vendor = if vendor == "jev" { "openrouter" } else { vendor };
+    // Just pasted into the settings panel: the newest thing you told us.
+    if let Some(k) = pasted().lock().unwrap().iter().find(|(v, _)| v == vendor) {
+        return Ok(k.1.clone());
+    }
     let var = format!("{}_API_KEY", vendor.to_uppercase());
     if let Ok(k) = std::env::var(&var) {
         if !k.is_empty() {
@@ -96,6 +100,38 @@ pub fn key(vendor: &str) -> Result<String> {
             "no key for {vendor}: add {var}=... to the .env file next to Paraglide, or store it once with\n  secret-tool store --label='Paraglide {vendor}' service paraglide provider {vendor}"
         ),
     }
+}
+
+fn pasted() -> &'static std::sync::Mutex<Vec<(String, String)>> {
+    static K: std::sync::OnceLock<std::sync::Mutex<Vec<(String, String)>>> = std::sync::OnceLock::new();
+    K.get_or_init(Default::default)
+}
+
+/// Keep a key pasted into the settings panel: the system keyring on Linux (secret-tool), the user
+/// environment on Windows (as setx does). Used at once, and on every later start.
+pub fn store_key(vendor: &str, key: &str) -> Result<()> {
+    let var = format!("{}_API_KEY", vendor.to_uppercase());
+    #[cfg(target_os = "linux")]
+    {
+        use std::io::Write;
+        let mut c = std::process::Command::new("secret-tool")
+            .args(["store", &format!("--label=Paraglide {vendor}"), "service", "paraglide", "provider", vendor])
+            .stdin(std::process::Stdio::piped())
+            .spawn()
+            .context("secret-tool (libsecret-tools) is needed to keep the key")?;
+        c.stdin.take().context("secret-tool stdin")?.write_all(key.as_bytes())?; // the key never goes on a command line
+        anyhow::ensure!(c.wait()?.success(), "the keyring did not take the key (is it unlocked?); add {var}=... to .env instead");
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        let ok = std::process::Command::new("setx").args([&var, key]).creation_flags(0x0800_0000).stdout(std::process::Stdio::null()).status()?.success();
+        anyhow::ensure!(ok, "could not save {var}; add it to the .env file next to paraglide.exe instead");
+    }
+    let mut k = pasted().lock().unwrap();
+    k.retain(|(v, _)| v != vendor);
+    k.push((vendor.to_string(), key.to_string()));
+    Ok(())
 }
 
 #[derive(Clone)]

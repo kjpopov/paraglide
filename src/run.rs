@@ -506,8 +506,7 @@ static SPEAKING: AtomicBool = AtomicBool::new(false);
 /// Speak a reply aloud, on this computer, when PARAGLIDE_SPEAK=1. Linux: spd-say or espeak-ng;
 /// Windows: the built-in speech synthesizer.
 fn speak(text: &str) {
-    let on = std::env::var("PARAGLIDE_SPEAK").is_ok_and(|v| !v.is_empty() && v != "0");
-    if !on || text.trim().is_empty() {
+    if !crate::settings::speak() || text.trim().is_empty() {
         return;
     }
     let text = text.to_string();
@@ -1189,6 +1188,8 @@ pub async fn run(args: &[String]) -> Result<()> {
         json!({"planner": spec.label(), "understand": crate::understand::MODEL, "coords": format!("{:?}", spec.coords), "whisper": whisper, "gpu": cfg!(feature = "gpu"),
                "live": live, "screen": [d.logical.0, d.logical.1], "end_silence_ms": END_SILENCE_MS, "version": env!("CARGO_PKG_VERSION")}),
     );
+    crate::settings::LIVE.store(live, Ordering::Relaxed);
+    ui_send(crate::settings::snapshot());
 
     let (tx, mut events) = unbounded_channel();
     let _ = TYPED.set(tx.clone());
@@ -1515,6 +1516,7 @@ fn joined(held: &Option<(String, Instant)>, heard: &str) -> String {
 /// for now) into direct commands, handing over to the screenshot agent at `look`.
 async fn handle(cx: &mut Ctx<'_>, client: &Client, spec: &Spec, said: &str, understood: Option<Understood>, t0: Instant) {
     (cx.steps, cx.turns, cx.request) = (Vec::new(), 0, said.to_string());
+    cx.live = crate::settings::LIVE.load(Ordering::Relaxed); // the panel can switch it
     cx.apply_check(false).await;
     if cx.d.in_corner() {
         println!("  mouse is in a corner (kill switch): move it away first");

@@ -109,7 +109,7 @@ pub async fn understand(client: Client, said: String, browser: String, previous:
 
 /// The language they speak (PARAGLIDE_LANGUAGE): an ISO 639-1 code, "auto", or "en" when unset.
 pub fn language() -> String {
-    std::env::var("PARAGLIDE_LANGUAGE").ok().map(|l| l.trim().to_lowercase()).filter(|l| !l.is_empty()).unwrap_or_else(|| "en".into())
+    crate::settings::language()
 }
 
 pub fn user_prompt(said: &str, browser: &str, previous: Option<&str>) -> String {

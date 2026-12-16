@@ -4,6 +4,7 @@
 mod bench;
 mod memory;
 mod run;
+mod settings;
 mod stt;
 mod ui;
 mod understand;
