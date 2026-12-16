@@ -11,7 +11,7 @@ jobs:
       - uses: actions/checkout@v4
       - name: System libraries
         run: |
-          sudo apt-get update
+          sudo apt-get update || true   # a broken third-party mirror on the runner must not fail the build
           sudo apt-get install -y --no-install-recommends \
             pkg-config clang libclang-dev cmake libpipewire-0.3-dev libspa-0.2-dev \
             libwebkit2gtk-4.1-dev libgtk-3-dev libxdo-dev
