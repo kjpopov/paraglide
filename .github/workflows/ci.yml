@@ -1,0 +1,27 @@
+name: ci
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  test:
+    # The proof of concept is Linux-only for now (xdg-desktop-portal + PipeWire).
+    runs-on: ubuntu-24.04
+    defaults:
+      run:
+        working-directory: poc
+    steps:
+      - uses: actions/checkout@v4
+      - name: System libraries
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            pkg-config clang libclang-dev cmake libpipewire-0.3-dev libspa-0.2-dev \
+            libxkbcommon-dev libwayland-dev
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: poc
+      # CPU build: CI runners have no Vulkan GPU.
+      - run: cargo test --release --no-default-features

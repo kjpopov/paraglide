@@ -2,6 +2,9 @@
 name = "paraglide-poc"
 version = "0.1.0"
 edition = "2024"
+description = "Paraglide proof of concept: a voice computer-use agent for the Linux desktop"
+license = "MIT OR Apache-2.0"
+publish = false
 
 [dependencies]
 anyhow = "1.0.105"

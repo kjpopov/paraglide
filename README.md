@@ -1,58 +1,88 @@
-# Paraglide
+<p align="center">
+  <img src="assets/logo.svg" width="128" alt="Paraglide logo">
+</p>
 
-An open-source voice computer-use agent: you say something, and your computer does it.
-Rust, for Linux and Windows first, then macOS. Inspired by OpenAI's Skydive.
+<h1 align="center">Paraglide</h1>
 
-**Status: Phase 1 proof of concept** (`poc/`). The plan is in
-[docs/superpowers/specs](docs/superpowers/specs/2026-12-16-paraglide-design.md), and the
-measurements behind each design choice are in [poc/RESULTS.md](poc/RESULTS.md).
+<p align="center">
+  Say what you want. Your computer does it.<br>
+  An open-source voice computer-use agent, in Rust, built for speed.
+</p>
 
-## Try the proof of concept (Linux, GNOME on Wayland)
+<p align="center">
+  <img alt="License: MIT OR Apache-2.0" src="https://img.shields.io/badge/license-MIT%20OR%20Apache--2.0-blue">
+  <img alt="Status: proof of concept" src="https://img.shields.io/badge/status-proof%20of%20concept-orange">
+</p>
 
-Needs Rust, PipeWire, a Vulkan GPU driver (for local speech-to-text), and an OpenRouter key.
+<p align="center"><img src="assets/ui.png" width="380" alt="The Paraglide window: requests with their steps and results"></p>
+
+Paraglide listens all the time, transcribes on your machine as you talk, and acts on your
+desktop. "Open Brave and search for the latest DeepSeek model" starts opening Brave while
+you're still talking. Simple commands skip the model entirely and run about **0.6 s after you
+stop talking**. Everything else goes to a screenshot agent that looks, acts and checks.
+
+It's an open alternative to voice computer-use agents like OpenAI's Skydive, and isn't
+affiliated with OpenAI. Linux first (GNOME on Wayland), then Windows, then macOS.
+
+**Status: Phase 1 proof of concept** in [`poc/`](poc/). The plan is in
+[docs/superpowers/specs](docs/superpowers/specs/2026-12-16-paraglide-design.md), and every design
+choice is backed by a measurement in [poc/RESULTS.md](poc/RESULTS.md).
+
+## Try it (Linux, GNOME on Wayland)
+
+Needs Rust, PipeWire, a Vulkan GPU driver (for local speech-to-text), and an
+[OpenRouter](https://openrouter.ai) key.
 
 ```sh
 cp .env.example .env                      # then fill in OPENROUTER_API_KEY
 cd poc
 curl -L -o models/ggml-small.bin https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-small.bin
-cargo run --release -- run                # dry-run: shows what it would do
-cargo run --release -- run --live         # really clicks and types
+cargo run --release -- ui                 # the window, dry-run: shows what it would do
+cargo run --release -- ui --live          # really clicks and types
 ```
+
+`run` instead of `ui` gives the same thing in the terminal. No GPU? Build with
+`--no-default-features` (speech-to-text is then about 2.5 s instead of 0.3 s).
 
 The first run asks GNOME for permission to share the screen and control input. After that:
 
-- **Just speak.** The mic is always listening and transcribes as you talk. In
-  "open brave **and** search for cats", the first part runs while you are still speaking; the
-  rest runs 300 ms after you stop. Speaking again interrupts what it is doing. You can also type.
-- **Simple commands run instantly** without a model: `open firefox`, `scroll down`,
-  `type hello`, `press ctrl+l`. Anything else goes to the screenshot agent.
-- **Risky actions ask first.** Sending, deleting, paying and the like wait for you to say "yes".
+- **Just speak.** The mic is always on. In "open brave **and** search for cats", the first part
+  runs while you're still speaking, and the rest runs 300 ms after you stop. If you pause
+  mid-sentence ("search for..."), it waits for the rest. Speaking again interrupts it. You can
+  also type.
+- **Simple commands run instantly**, with no model: `open firefox`, `go to github dot com`,
+  `scroll a bit`, `what is the latest DeepSeek model` (a Google search), `press ctrl+l`.
+- **Risky steps ask first.** Sending, deleting, paying and similar steps wait for your "yes" (or the Yes button).
 - **Kill switch:** move the mouse into any screen corner.
 
 ## It learns from every session
 
-Each live request is scored: +1 when it finishes, -1 when it loops, hits a limit, errors or you
-stop it, -0.5 when you interrupt it. Saying the same thing again within 15 s marks the last try as
-failed, and you can say "that's wrong" or "good job" to score it yourself.
+Each live request gets a score: +1 when it finishes, -1 when it loops, hits a limit or errors,
+and -0.5 when you interrupt it. Repeating a request within 15 s marks the last try as failed.
+"That's wrong" and "good job" let you score it yourself. After a `done`, a second model
+(Jev) checks the screen in the background, and a doubtful `done` stops counting as a success.
 
-- **Accuracy:** the model is shown the steps that worked, and those that failed, for similar requests.
-- **Speed:** a request that worked twice the same way (without clicking by position) is replayed
-  next time without calling the model.
+- **Accuracy:** for similar requests, the model sees the steps that worked and the ones that failed.
+- **Speed:** a request that worked twice the same way is replayed without calling the model.
 - `cargo run --release -- stats` shows success rate, speed and replays per session.
-
-This is learning from experience, not retraining the model; the scored history in
-`~/.local/state/paraglide/memory.jsonl` is also the dataset for fine-tuning later.
 
 ## What it records
 
-Paraglide logs every request so it can be measured and improved. The log stays on your machine:
-`~/.local/state/paraglide/logs/<session>/` holds `events.jsonl` (what you said, the model's
-replies, every action and timing), the audio of each request, and the screenshots sent to the
-model. `memory.jsonl` next to it holds the scored requests. Delete either at any time. It is never uploaded and never belongs in git.
+Paraglide logs every request so it can be measured and improved. **The logs stay on your machine.**
+`~/.local/state/paraglide/logs/<session>/` holds three things: `events.jsonl` (what you said, the
+model's replies, every action and timing), the audio of each request, and the screenshots sent to
+the model. `memory.jsonl` next to it holds the scored requests. Delete either at any time.
 
 Screenshots and your request **are** sent to the model provider you configure (OpenRouter by
-default). Speech-to-text runs locally.
+default). Speech-to-text runs locally. See [SECURITY.md](SECURITY.md) for the safety model, and
+for how to report a problem.
+
+## Contributing
+
+See [CONTRIBUTING.md](CONTRIBUTING.md). The background teardown of Skydive and of
+[Freefall](https://github.com/walidboulanouar/freefall) (MIT) is in
+[REVERSE_ENGINEERING.md](REVERSE_ENGINEERING.md).
 
 ## License
 
-Not chosen yet. Until a license is added, all rights are reserved.
+Licensed under either of [Apache License 2.0](LICENSE-APACHE) or [MIT](LICENSE-MIT), at your option.
