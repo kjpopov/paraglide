@@ -21,8 +21,9 @@ cargo run --release -- run --live         # really clicks and types
 
 The first run asks GNOME for permission to share the screen and control input. After that:
 
-- **Just speak.** The mic is always listening, and a request ends after 300 ms of silence.
-  You can also type a command.
+- **Just speak.** The mic is always listening and transcribes as you talk. In
+  "open brave **and** search for cats", the first part runs while you are still speaking; the
+  rest runs 300 ms after you stop. Speaking again interrupts what it is doing. You can also type.
 - **Simple commands run instantly** without a model: `open firefox`, `scroll down`,
   `type hello`, `press ctrl+l`. Anything else goes to the screenshot agent.
 - **Risky actions ask first.** Sending, deleting, paying and the like wait for you to say "yes".

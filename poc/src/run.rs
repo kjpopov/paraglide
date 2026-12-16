@@ -26,6 +26,9 @@ const CHUNK: usize = 512; // Silero's 32 ms window
 const END_SILENCE_MS: u32 = 300; // question 3: no request was cut off at 300 ms
 const MIN_SPEECH_MS: u32 = 250; // shorter blips (coughs, clicks) are not requests
 const MAX_SPEECH: usize = RATE * 15;
+const PARTIAL_EVERY: usize = 16; // chunks (~0.5 s): transcribe what has been said so far
+/// Words that start a new command, so "open chrome and search for x" splits but "salt and pepper" doesn't.
+const VERBS: &[&str] = &["open", "launch", "start", "search", "google", "look", "go", "click", "type", "press", "scroll", "close", "find", "play", "show", "switch"];
 /// What Whisper tends to invent from noise or silence.
 const HALLUCINATIONS: &[&str] = &["thank you", "thanks for watching", "thank you for watching", "you", "bye", "subtitles by"];
 const MAX_TURNS: usize = 5;
@@ -114,6 +117,39 @@ fn search_url(said: &str) -> Option<String> {
         })
         .collect();
     Some(format!("https://www.google.com/search?q={enc}"))
+}
+
+/// Split "open chrome and search for cats, then scroll down" into commands. A split happens only
+/// at "and" / "then" followed by a command word. Every clause but the last is complete.
+fn clauses(text: &str) -> Vec<String> {
+    let words: Vec<&str> = text.split_whitespace().collect();
+    let norm = |w: &str| w.trim_matches(|c: char| !c.is_alphanumeric()).to_lowercase();
+    let mut out = vec![Vec::new()];
+    let mut i = 0;
+    while i < words.len() {
+        let w = norm(words[i]);
+        let skip = match (w.as_str(), words.get(i + 1).map(|n| norm(n))) {
+            ("and", Some(n)) if n == "then" && words.get(i + 2).is_some_and(|v| VERBS.contains(&norm(v).as_str())) => 2,
+            ("and" | "then", Some(n)) if VERBS.contains(&n.as_str()) => 1,
+            _ => 0,
+        };
+        if skip > 0 && !out.last().unwrap().is_empty() {
+            out.push(Vec::new());
+            i += skip;
+            continue;
+        }
+        out.last_mut().unwrap().push(words[i]);
+        i += 1;
+    }
+    out.into_iter()
+        .map(|c| c.join(" ").trim().trim_end_matches(['.', ',', '!', '?']).to_string())
+        .filter(|c| !c.is_empty())
+        .collect()
+}
+
+fn same_words(a: &str, b: &str) -> bool {
+    let n = |s: &str| s.to_lowercase().split(|c: char| !c.is_alphanumeric()).filter(|w| !w.is_empty()).collect::<Vec<_>>().join(" ");
+    n(a) == n(b)
 }
 
 /// Simple requests that need no model: search, open X, scroll up/down [N], type X, press KEY[+KEY].
@@ -220,10 +256,12 @@ fn is_risky(cmd: &Cmd, flagged: bool) -> bool {
 
 enum Event {
     Typed(String),
-    /// One utterance cut out by the VAD. `ended` is when the speech stopped (before the silence wait).
-    Spoken { audio: Vec<f32>, ended: Instant },
+    /// What has been said so far in utterance `id`, while it is still going.
+    Partial { id: u64, audio: Vec<f32> },
+    /// A whole utterance cut out by the VAD. `ended` is when the speech stopped (before the silence wait).
+    Spoken { id: u64, audio: Vec<f32>, ended: Instant },
     /// An utterance already transcribed while another request was running (it interrupts it).
-    Heard { text: String, raw: String, audio: Vec<f32>, ended: Instant, stt: Duration },
+    Heard { id: u64, text: String, raw: String, audio: Vec<f32>, ended: Instant, stt: Duration },
 }
 
 /// Always-open mic: pw-record -> Silero VAD in 32 ms chunks -> one `Event::Spoken` per utterance.
@@ -232,12 +270,19 @@ struct Listener(Child);
 
 impl Listener {
     fn start(tx: UnboundedSender<Event>) -> Result<Self> {
-        let mut child = Command::new("pw-record")
-            .args(["--raw", "--rate", "16000", "--channels", "1", "--format", "s16", "-"])
-            .stdout(Stdio::piped())
-            .stderr(Stdio::null())
-            .spawn()
-            .context("pw-record (PipeWire) is needed for the microphone")?;
+        // For tests: POC_MIC_WAV=file.wav plays a 16 kHz mono recording in real time instead of the mic.
+        let mut child = match std::env::var("POC_MIC_WAV") {
+            Ok(wav) => Command::new("sh")
+                .args(["-c", "ffmpeg -loglevel error -re -i \"$0\" -af apad=pad_dur=3 -f s16le -ar 16000 -ac 1 -", &wav])
+                .stdout(Stdio::piped())
+                .spawn()?,
+            Err(_) => Command::new("pw-record")
+                .args(["--raw", "--rate", "16000", "--channels", "1", "--format", "s16", "-"])
+                .stdout(Stdio::piped())
+                .stderr(Stdio::null())
+                .spawn()
+                .context("pw-record (PipeWire) is needed for the microphone")?,
+        };
         let mut out = child.stdout.take().unwrap();
         std::thread::spawn(move || {
             let mut vad = match SileroVad::new() {
@@ -247,7 +292,7 @@ impl Listener {
             let (mut bytes, mut buf) = (Vec::new(), [0u8; 4096]);
             let mut before: VecDeque<Vec<f32>> = VecDeque::new(); // the 320 ms before speech starts
             let mut utterance: Vec<f32> = Vec::new();
-            let (mut speaking, mut speech_ms, mut quiet_ms) = (false, 0u32, 0u32);
+            let (mut speaking, mut speech_ms, mut quiet_ms, mut id, mut chunks) = (false, 0u32, 0u32, 0u64, 0usize);
             while let Ok(n) = out.read(&mut buf) {
                 if n == 0 {
                     break;
@@ -263,12 +308,17 @@ impl Listener {
                             before.pop_front();
                         }
                         if p > 0.5 {
-                            (speaking, speech_ms, quiet_ms) = (true, 32, 0);
+                            (speaking, speech_ms, quiet_ms, chunks) = (true, 32, 0, 0);
+                            id += 1;
                             utterance = before.drain(..).flatten().collect();
                         }
                         continue;
                     }
                     utterance.extend_from_slice(&chunk);
+                    chunks += 1;
+                    if chunks % PARTIAL_EVERY == 0 && speech_ms >= 300 && quiet_ms == 0 {
+                        let _ = tx.send(Event::Partial { id, audio: utterance.clone() });
+                    }
                     if p > 0.5 {
                         (speech_ms, quiet_ms) = (speech_ms + 32, 0);
                     } else if p < 0.35 {
@@ -279,7 +329,7 @@ impl Listener {
                         let audio = std::mem::take(&mut utterance);
                         if speech_ms >= MIN_SPEECH_MS {
                             let ended = Instant::now() - Duration::from_millis(quiet_ms as u64);
-                            if tx.send(Event::Spoken { audio, ended }).is_err() {
+                            if tx.send(Event::Spoken { id, audio, ended }).is_err() {
                                 return;
                             }
                         }
@@ -384,8 +434,10 @@ struct Ctx<'a> {
     log: &'a Log,
     req: u32,
     browser: String,
-    /// A request that arrived while another was running; it runs next.
-    pending: Option<Event>,
+    /// Events that arrived while a request was running; they are handled next, in order.
+    pending: VecDeque<Event>,
+    /// The utterance whose finished clauses are running now: its own partials don't interrupt.
+    utt: u64,
 }
 
 impl Ctx<'_> {
@@ -398,12 +450,21 @@ impl Ctx<'_> {
         Ok((if noise { String::new() } else { raw.clone() }, raw, dt))
     }
 
-    /// New speech (not noise) or typing while a request runs replaces that request.
+    /// New speech (not noise) or typing while a request runs replaces that request. More of the
+    /// utterance being acted on (or the start of a new one) just waits its turn.
     fn interrupted_by(&mut self, event: Event) -> bool {
         match event {
-            Event::Spoken { audio, ended } => match self.hear(&audio) {
+            Event::Partial { .. } => {
+                self.pending.push_back(event);
+                false
+            }
+            Event::Spoken { id, .. } if id == self.utt => {
+                self.pending.push_back(event);
+                false
+            }
+            Event::Spoken { id, audio, ended } => match self.hear(&audio) {
                 Ok((text, raw, stt)) if !text.is_empty() => {
-                    self.pending = Some(Event::Heard { text, raw, audio, ended, stt });
+                    self.pending.push_back(Event::Heard { id, text, raw, audio, ended, stt });
                     true
                 }
                 Ok((_, raw, _)) => {
@@ -414,7 +475,7 @@ impl Ctx<'_> {
             },
             Event::Typed(t) if t.trim().is_empty() => false,
             other => {
-                self.pending = Some(other);
+                self.pending.push_back(other);
                 true
             }
         }
@@ -427,6 +488,7 @@ impl Ctx<'_> {
             Some(Event::Typed(t)) => t,
             Some(Event::Spoken { audio, .. }) => self.hear(&audio).map(|h| h.0).unwrap_or_default(),
             Some(Event::Heard { text, .. }) => text,
+            Some(Event::Partial { .. }) => return self.confirm_again().await,
             None => String::new(),
         };
         let a = answer.to_lowercase();
@@ -436,6 +498,11 @@ impl Ctx<'_> {
             .any(|w| a == *w || a.starts_with(&format!("{w} ")) || a.starts_with(&format!("{w},")));
         println!("    {answer:?} -> {}", if ok { "yes" } else { "skipped" });
         ok
+    }
+
+    /// A partial transcript is not an answer: keep waiting for the whole one.
+    fn confirm_again(&mut self) -> std::pin::Pin<Box<dyn std::future::Future<Output = bool> + '_>> {
+        Box::pin(self.confirm())
     }
 
     /// Risk check, then run one command (or print it in dry-run), and log it.
@@ -701,24 +768,19 @@ pub async fn run(args: &[String]) -> Result<()> {
 
     let browser = default_browser().map_or("unknown".into(), |(_, name)| name);
     println!("default browser: {browser}");
-    let mut cx = Ctx { d: &d, live, events: &mut events, stt: &stt, log: &log, req: 0, browser, pending: None };
+    let mut cx = Ctx { d: &d, live, events: &mut events, stt: &stt, log: &log, req: 0, browser, pending: VecDeque::new(), utt: 0 };
+    // Streaming: clauses of the utterance in progress that already ran, and the last partial's clauses.
+    let (mut utt, mut ran, mut last): (u64, usize, Vec<String>) = (0, 0, Vec::new());
+    println!("\nlistening: just speak, or type a command (q quits)");
     loop {
-        println!("\nlistening: just speak, or type a command (q quits)");
-        let event = match cx.pending.take() {
+        let event = match cx.pending.pop_front() {
             Some(e) => e,
             None => match cx.events.recv().await {
                 Some(e) => e,
                 None => break,
             },
         };
-        let event = match event {
-            Event::Spoken { audio, ended } => {
-                let (text, raw, stt) = cx.hear(&audio)?;
-                Event::Heard { text, raw, audio, ended, stt }
-            }
-            e => e,
-        };
-        let (said, t0) = match event {
+        match event {
             Event::Typed(line) => {
                 let line = line.trim().to_string();
                 if matches!(line.as_str(), "q" | "quit" | "exit") {
@@ -729,51 +791,94 @@ pub async fn run(args: &[String]) -> Result<()> {
                 }
                 cx.req += 1;
                 log.event(cx.req, "typed", json!({"text": line}));
-                (line, Instant::now())
+                handle(&mut cx, &client, &spec, &line, Instant::now()).await;
             }
-            Event::Spoken { .. } => unreachable!("transcribed above"),
-            Event::Heard { text: heard, raw, audio, ended, stt: dt } => {
+            Event::Partial { id, audio } => {
+                // Only the newest partial matters; skip this one if more of the utterance is waiting.
+                while let Ok(e) = cx.events.try_recv() {
+                    cx.pending.push_back(e);
+                }
+                if cx.pending.iter().any(|e| matches!(e, Event::Partial { id: i, .. } | Event::Spoken { id: i, .. } if *i == id)) {
+                    continue;
+                }
+                let (text, dt) = stt.transcribe(&audio)?;
+                println!("  ... {text}   ({} of speech, transcribed in {})", ms(Duration::from_secs_f64(audio.len() as f64 / RATE as f64)), ms(dt));
+                log.event(cx.req, "partial", json!({"utterance": id, "text": text, "audio_s": audio.len() as f64 / RATE as f64, "stt_ms": dt.as_millis() as u64}));
+                if id != utt {
+                    (utt, ran, last) = (id, 0, Vec::new());
+                }
+                // A clause runs while you keep talking once it is followed by another command and
+                // two transcripts in a row agree on it.
+                let now = clauses(&text);
+                while ran + 1 < now.len() && last.get(ran).is_some_and(|c| same_words(c, &now[ran])) {
+                    let clause = now[ran].clone();
+                    ran += 1;
+                    cx.req += 1;
+                    println!("  -> running while you talk: {clause:?}");
+                    log.event(cx.req, "clause", json!({"utterance": id, "text": clause, "while_speaking": true}));
+                    cx.utt = id;
+                    handle(&mut cx, &client, &spec, &clause, Instant::now()).await;
+                }
+                last = now;
+            }
+            Event::Spoken { id, audio, ended } => {
+                let (text, raw, stt) = cx.hear(&audio)?;
+                cx.pending.push_front(Event::Heard { id, text, raw, audio, ended, stt });
+            }
+            Event::Heard { id, text: heard, raw, audio, ended, stt: dt } => {
                 cx.req += 1;
                 let waited = ended.elapsed().saturating_sub(dt);
+                let already = if id == utt { ran } else { 0 };
+                (utt, ran, last, cx.utt) = (0, 0, Vec::new(), 0);
                 let wav = log.save(format!("{:03}.wav", cx.req), &wav_bytes(&audio)?);
                 log.event(
                     cx.req,
                     "heard",
-                    json!({"text": heard, "raw": raw, "audio": wav, "audio_s": audio.len() as f64 / RATE as f64,
-                           "end_of_speech_wait_ms": waited.as_millis() as u64, "stt_ms": dt.as_millis() as u64}),
+                    json!({"utterance": id, "text": heard, "raw": raw, "audio": wav, "audio_s": audio.len() as f64 / RATE as f64,
+                           "end_of_speech_wait_ms": waited.as_millis() as u64, "stt_ms": dt.as_millis() as u64, "clauses_already_run": already}),
                 );
-                if heard.is_empty() {
-                    println!("  (ignored noise: {raw:?})");
+                // The clauses that already ran while you talked are skipped; the rest runs now.
+                let said = if already > 0 { clauses(&raw).get(already..).map(|c| c.join(" and ")).unwrap_or_default() } else { heard };
+                if said.is_empty() {
+                    if already == 0 {
+                        println!("  (ignored noise: {raw:?})");
+                    }
                     continue;
                 }
-                println!("  heard: {heard:?}   (end of speech +{} · speech-to-text {})", ms(waited), ms(dt));
-                (heard, ended)
+                println!("  heard: {said:?}   (end of speech +{} · speech-to-text {})", ms(waited), ms(dt));
+                handle(&mut cx, &client, &spec, &said, ended).await;
+                println!("\nlistening: just speak, or type a command (q quits)");
             }
-        };
-        if d.in_corner() {
-            println!("  mouse is in a corner (kill switch): move it away first");
-            log.event(cx.req, "end", json!({"how": "kill_switch_already_on"}));
-            continue;
         }
-        let (route, (how, summary)) = if let Some(cmd) = fast_path(&said) {
-            println!("  fast path -> {cmd:?}   (+{})", ms(t0.elapsed()));
-            let r = cx.act(&said, &cmd, false, spec.coords, (1, 1), t0).await;
-            if let Err(e) = &r {
-                println!("    failed: {e:#}");
-            }
-            ("fast_path", (if r.is_ok() { "done" } else { "error" }, String::new()))
-        } else {
-            println!("  screenshot agent");
-            ("agent", agent(&mut cx, &client, &spec, &said, t0).await.unwrap_or_else(|e| {
-                println!("  error: {e:#}");
-                log.event(cx.req, "error", json!({"error": format!("{e:#}")}));
-                ("error", String::new())
-            }))
-        };
-        println!("  total {}", ms(t0.elapsed()));
-        log.event(cx.req, "end", json!({"request": said, "route": route, "how": how, "summary": summary, "total_ms": t0.elapsed().as_millis() as u64}));
     }
     Ok(())
+}
+
+/// Run one request (fast path or screenshot agent) and log how it ended.
+async fn handle(cx: &mut Ctx<'_>, client: &Client, spec: &Spec, said: &str, t0: Instant) {
+    if cx.d.in_corner() {
+        println!("  mouse is in a corner (kill switch): move it away first");
+        cx.log.event(cx.req, "end", json!({"request": said, "how": "kill_switch_already_on"}));
+        return;
+    }
+    let (route, (how, summary)) = if let Some(cmd) = fast_path(said) {
+        println!("  fast path -> {cmd:?}   (+{})", ms(t0.elapsed()));
+        let r = cx.act(said, &cmd, false, spec.coords, (1, 1), t0).await;
+        if let Err(e) = &r {
+            println!("    failed: {e:#}");
+        }
+        ("fast_path", (if r.is_ok() { "done" } else { "error" }, String::new()))
+    } else {
+        println!("  screenshot agent: {said:?}");
+        let r = agent(cx, client, spec, said, t0).await;
+        ("agent", r.unwrap_or_else(|e| {
+            println!("  error: {e:#}");
+            cx.log.event(cx.req, "error", json!({"error": format!("{e:#}")}));
+            ("error", String::new())
+        }))
+    };
+    println!("  total {}", ms(t0.elapsed()));
+    cx.log.event(cx.req, "end", json!({"request": said, "route": route, "how": how, "summary": summary, "total_ms": t0.elapsed().as_millis() as u64}));
 }
 
 #[cfg(test)]
@@ -798,6 +903,9 @@ mod tests {
         assert_eq!(fast_path("Press Enter."), Some(Cmd::Press("enter".into())));
         assert_eq!(fast_path("open github dot com"), Some(Cmd::Open("github dot com".into())));
         assert_eq!(fast_path("press the big button"), None);
+        assert_eq!(clauses("Open Chrome and search for cats, then scroll down."), vec!["Open Chrome", "search for cats,", "scroll down"].iter().map(|c| c.trim_end_matches(',').to_string()).collect::<Vec<_>>());
+        assert_eq!(clauses("search for salt and pepper recipes"), vec!["search for salt and pepper recipes".to_string()]);
+        assert_eq!(clauses("open brave and then go to github"), vec!["open brave".to_string(), "go to github".to_string()]);
         assert_eq!(fast_path("Search for the latest DeepSeek model."), Some(Cmd::Open("https://www.google.com/search?q=the+latest+deepseek+model".into())));
         assert_eq!(fast_path("open the browser and search for c++ news"), Some(Cmd::Open("https://www.google.com/search?q=c%2B%2B+news".into())));
         assert!(matches!(open_target("google-chrome"), Some(Target::App(_))) || open_target("google chrome").is_none());
