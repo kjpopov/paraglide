@@ -400,6 +400,23 @@ static TYPED: std::sync::OnceLock<UnboundedSender<Event>> = std::sync::OnceLock:
 /// on the desktop; the window sets this again when it gets focus.
 pub static WINDOW_UP: AtomicBool = AtomicBool::new(false);
 
+/// In the window, Paraglide's own pointer glides to the spot it is about to click (about 0.2 s,
+/// easing out), so you can follow what it does.
+// ponytail: single monitor; desktop coordinates are taken as the window system's.
+async fn glide(x: f64, y: f64, label: &str) {
+    static AT: std::sync::Mutex<Option<(f64, f64)>> = std::sync::Mutex::new(None);
+    if UI.get().is_none() {
+        return;
+    }
+    let from = AT.lock().unwrap().replace((x, y)).unwrap_or((x - 60.0, y - 90.0));
+    const FRAMES: u32 = 13;
+    for i in 1..=FRAMES {
+        let t = 1.0 - (1.0 - i as f64 / FRAMES as f64).powi(3);
+        ui_send(json!({"event": "__cursor", "x": from.0 + (x - from.0) * t, "y": from.1 + (y - from.1) * t, "label": label, "click": i == FRAMES}));
+        tokio::time::sleep(std::time::Duration::from_millis(16)).await;
+    }
+}
+
 pub fn ui_send(v: Value) {
     if let Some(tx) = UI.get() {
         let _ = tx.send(v);
@@ -712,12 +729,13 @@ impl Ctx<'_> {
     async fn execute(&self, cmd: &Cmd, coords: Coords, size: (u32, u32)) -> Result<()> {
         let d = self.d;
         match cmd {
-            Cmd::Click { x, y, .. } => {
+            Cmd::Click { x, y, label } => {
                 let (lw, lh) = (d.logical.0 as f64, d.logical.1 as f64);
                 let (px, py) = match coords {
                     Coords::Pixels => (x * lw / size.0 as f64, y * lh / size.1 as f64),
                     Coords::Norm1000 => (x / 1000.0 * lw, y / 1000.0 * lh),
                 };
+                glide(px.clamp(0.0, lw - 1.0), py.clamp(0.0, lh - 1.0), label).await;
                 d.click(px.clamp(0.0, lw - 1.0), py.clamp(0.0, lh - 1.0)).await?;
             }
             Cmd::Type(t) => d.type_text(t).await?,

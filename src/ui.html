@@ -152,11 +152,22 @@
   .boot { min-height: calc(100vh - 220px); display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 12px; color: var(--text-2); }
   .boot .spin { width: 24px; height: 24px; }
 
-  /* Live overlay (window.HUD): a strip in the corner while the agent works */
+  /* Live overlay (window.HUD): a floating dock at the top of the screen while the agent works.
+     The window is transparent; the dock leaves 10 px around itself for its shadow. */
   #hud { display: none; }
-  body.hud { background: var(--surface); }
+  html:has(body.hud), body.hud { background: transparent; }
   body.hud .app, body.hud #modal { display: none; }
-  body.hud #hud { display: flex; flex-direction: column; justify-content: center; gap: 6px; height: 100vh; padding: 0 16px; border: 1px solid var(--border); border-left: 4px solid var(--accent); }
+  body.hud #hud { display: flex; flex-direction: column; justify-content: center; gap: 5px; height: calc(100vh - 20px); margin: 10px; padding: 0 24px;
+    border-radius: 36px; background: #12142B; color: #fff; border: 1px solid rgba(255,255,255,.08);
+    box-shadow: 0 8px 24px rgba(14,16,48,.28), 0 1px 2px rgba(14,16,48,.2); animation: drop .4s var(--ease); }
+  @keyframes drop { from { opacity: 0; transform: translateY(-16px) scale(.96); } }
+  @media (prefers-reduced-motion: reduce) { body.hud #hud { animation: none; } }
+  body.hud .h-line .q, body.hud .h-count, body.hud .always { color: rgba(255,255,255,.66); }
+  body.hud .h-count b { color: #fff; }
+  body.hud .h-top .mark { background: #fff; border-radius: 50%; padding: 2px; }
+  body.hud .h-tag { background: rgba(232,93,4,.2); color: #FFB27A; }
+  body.hud .h-ask code { background: rgba(255,255,255,.08); color: #fff; }
+  body.hud .h-ask .btn:not(.primary) { background: rgba(255,255,255,.1); color: #fff; border-color: transparent; }
   .h-top { display: flex; align-items: center; gap: 8px; font-size: 13px; }
   .h-top .mark svg { width: 22px; height: 22px; display: block; }
   .h-top b { font-weight: 650; }
@@ -170,7 +181,8 @@
   .h-line span { overflow: hidden; text-overflow: ellipsis; }
   .h-line .q { font-style: italic; color: var(--text-2); }
   .h-line .ok { color: var(--ok); display: flex; }
-  body.hud.asking #hud { justify-content: flex-start; padding-top: 14px; border-left-color: var(--warn); }
+  body.hud.asking #hud { justify-content: flex-start; gap: 8px; padding: 16px 22px; border-radius: 26px; border-color: rgba(232,93,4,.55); animation: grow .25s var(--ease); }
+  @keyframes grow { from { transform: scaleY(.6); transform-origin: top; opacity: .6; } }
   .h-ask code { display: block; padding: 8px 10px; border-radius: 8px; background: var(--surface-2); font: 12.5px/1.4 var(--mono); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .h-ask .row { display: flex; align-items: center; gap: 8px; margin-top: 10px; }
   .h-ask .row .btn { flex: none; width: auto; height: 34px; padding: 0 16px; font-size: 13px; }
