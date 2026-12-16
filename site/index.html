@@ -143,6 +143,7 @@
   .os ul { margin: 18px 0 24px; padding-left: 20px; color: var(--text-2); font-size: 14.5px; display: grid; gap: 6px; }
   .os .btn { margin-top: auto; justify-content: center; }
   .quick { margin-top: 16px; background: var(--surface); border: 1px solid var(--border); border-radius: 16px; padding: 20px 24px; }
+  .quick .cmd { margin: 0 0 8px; padding: 12px 14px; border-radius: 10px; background: var(--ink); color: #E9EAF5; font: 13.5px/1.5 var(--mono); overflow-x: auto; }
   .quick ol { padding-left: 20px; color: var(--text-2); display: grid; gap: 6px; font-size: 15px; }
   code { font: 13.5px var(--mono); background: var(--surface-2); border: 1px solid var(--border); padding: 1px 6px; border-radius: 6px; color: var(--text); }
 
@@ -319,9 +320,13 @@
       </div>
     </div>
     <div class="quick">
+      <p style="font-weight:600;margin-bottom:8px">Or install with one line</p>
+      <pre class="cmd"><code>curl -fsSL https://priyanshusaini105.github.io/paraglide/install.sh | sh</code></pre>
+      <pre class="cmd"><code>irm https://priyanshusaini105.github.io/paraglide/install.ps1 | iex</code></pre>
+      <p style="margin:10px 0 8px;color:var(--text-2);font-size:14px">The first line is for Linux, the second for Windows PowerShell. By hand instead:</p>
       <ol>
         <li>Unpack it, and put <a href="https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-small.bin" style="text-decoration:underline">ggml-small.bin</a> (466 MB, the speech model) in its <code>models</code> folder.</li>
-        <li>Copy <code>.env.example</code> to <code>.env</code> and add your <code>OPENROUTER_API_KEY</code>.</li>
+        <li>Open Paraglide and paste your OpenRouter key in Settings (the gear). It's kept in your system keyring.</li>
         <li>Run <code>paraglide</code>. It starts in dry run; <code>paraglide ui --live</code> really clicks and types.</li>
       </ol>
     </div>

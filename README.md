@@ -31,7 +31,20 @@ affiliated with OpenAI. Linux first (GNOME on Wayland), Windows as a preview, ma
 
 ## Download
 
-Builds for Linux and Windows are on the [releases page](https://github.com/priyanshusaini105/paraglide/releases).
+**One line.** It installs Paraglide and the speech model, and adds it to your app menu (run it
+again to upgrade; your model and `.env` stay):
+
+```sh
+curl -fsSL https://priyanshusaini105.github.io/paraglide/install.sh | sh        # Linux
+```
+
+```powershell
+irm https://priyanshusaini105.github.io/paraglide/install.ps1 | iex             # Windows (PowerShell)
+```
+
+Then open Paraglide and paste your OpenRouter key in Settings (the gear) the first time.
+
+**Or by hand.** Builds for Linux and Windows are on the [releases page](https://github.com/priyanshusaini105/paraglide/releases).
 Unpack one, then in that folder:
 
 1. Download the speech model into `models/`:
