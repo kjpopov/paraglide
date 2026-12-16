@@ -19,6 +19,7 @@ use tokio::sync::mpsc::{unbounded_channel, UnboundedReceiver, UnboundedSender};
 use crate::accuracy::parse_point;
 use crate::latency::{wav_bytes, Local};
 use crate::llm::{Client, Coords, Spec};
+use crate::memory::{feedback, reward_for, Episode, Memory};
 use crate::portal::{named_keysym, state_dir, Desktop};
 
 const RATE: usize = 16_000;
@@ -438,6 +439,11 @@ struct Ctx<'a> {
     pending: VecDeque<Event>,
     /// The utterance whose finished clauses are running now: its own partials don't interrupt.
     utt: u64,
+    /// What was learned in earlier sessions, and this request's steps and model turns so far.
+    memory: Memory,
+    steps: Vec<String>,
+    turns: u32,
+    session: String,
 }
 
 impl Ctx<'_> {
@@ -446,7 +452,7 @@ impl Ctx<'_> {
         let (raw, dt) = self.stt.transcribe(audio)?;
         let norm = raw.to_lowercase().trim_matches(|c: char| !c.is_alphanumeric()).to_string();
         // Noise and one-word fragments ("34.", "Breathe.") are not requests, unless it's a fast-path command.
-        let noise = norm.is_empty() || HALLUCINATIONS.contains(&norm.as_str()) || (norm.split_whitespace().count() < 2 && fast_path(&raw).is_none());
+        let noise = norm.is_empty() || HALLUCINATIONS.contains(&norm.as_str()) || (norm.split_whitespace().count() < 2 && fast_path(&raw).is_none() && feedback(&raw).is_none());
         Ok((if noise { String::new() } else { raw.clone() }, raw, dt))
     }
 
@@ -581,7 +587,8 @@ async fn agent(cx: &mut Ctx<'_>, client: &Client, spec: &Spec, said: &str, t0: I
         let (jpeg, w, h) = screenshot(cx.d)?;
         let shot = cx.log.save(format!("{:03}-turn{turn}.jpg", cx.req), &jpeg);
         let done_so_far = if history.is_empty() { String::new() } else { format!("\nAlready done:\n{}", history.join("\n")) };
-        let user = format!("Request: {said}{done_so_far}");
+        cx.turns = turn as u32;
+        let user = format!("Request: {said}{done_so_far}{}", cx.memory.hints(said));
         let (tx, mut rx) = unbounded_channel();
         let t_turn = Instant::now();
         let system = system_prompt(spec.coords, w, h, &cx.browser);
@@ -633,7 +640,10 @@ async fn agent(cx: &mut Ctx<'_>, client: &Client, spec: &Spec, said: &str, t0: I
                 println!("  turn {turn} -> {line}   (+{})", ms(t0.elapsed()));
                 this_turn.push(line.clone());
                 match cx.act(&line, &cmd, flagged, spec.coords, (w, h), t0).await {
-                    Ok(true) => history.push(line),
+                    Ok(true) => {
+                        cx.steps.push(line.clone());
+                        history.push(line);
+                    }
                     Ok(false) => {}
                     Err(e) => println!("    failed: {e:#}"),
                 }
@@ -768,7 +778,25 @@ pub async fn run(args: &[String]) -> Result<()> {
 
     let browser = default_browser().map_or("unknown".into(), |(_, name)| name);
     println!("default browser: {browser}");
-    let mut cx = Ctx { d: &d, live, events: &mut events, stt: &stt, log: &log, req: 0, browser, pending: VecDeque::new(), utt: 0 };
+    let memory = Memory::load()?;
+    let wins = memory.episodes.iter().filter(|e| e.reward > 0.0).count();
+    println!("memory: {} past requests ({wins} worked) in {}", memory.episodes.len(), crate::memory::path().display());
+    let session = log.dir.file_name().map_or(String::new(), |n| n.to_string_lossy().to_string());
+    let mut cx = Ctx {
+        d: &d,
+        live,
+        events: &mut events,
+        stt: &stt,
+        log: &log,
+        req: 0,
+        browser,
+        pending: VecDeque::new(),
+        utt: 0,
+        memory,
+        steps: Vec::new(),
+        turns: 0,
+        session,
+    };
     // Streaming: clauses of the utterance in progress that already ran, and the last partial's clauses.
     let (mut utt, mut ran, mut last): (u64, usize, Vec<String>) = (0, 0, Vec::new());
     println!("\nlistening: just speak, or type a command (q quits)");
@@ -856,6 +884,22 @@ pub async fn run(args: &[String]) -> Result<()> {
 
 /// Run one request (fast path or screenshot agent) and log how it ended.
 async fn handle(cx: &mut Ctx<'_>, client: &Client, spec: &Spec, said: &str, t0: Instant) {
+    (cx.steps, cx.turns) = (Vec::new(), 0);
+    // "That's wrong" / "good job" is feedback on the previous request, not a command.
+    if let Some(r) = feedback(said) {
+        if let Some(req) = cx.memory.rescore_last(r, "said") {
+            println!("  noted: {req:?} {}", if r > 0.0 { "worked" } else { "did not work" });
+            cx.log.event(cx.req, "feedback", json!({"for": req, "reward": r}));
+        }
+        return;
+    }
+    // Saying the same thing again right after it "finished" means it didn't work.
+    if cx.live && cx.memory.rephrase_of_last(said, unix_ms()) {
+        if let Some(req) = cx.memory.rescore_last(-1.0, "rephrased") {
+            println!("  learned: the last attempt at {req:?} did not work");
+            cx.log.event(cx.req, "feedback", json!({"for": req, "reward": -1.0, "why": "rephrased"}));
+        }
+    }
     if cx.d.in_corner() {
         println!("  mouse is in a corner (kill switch): move it away first");
         cx.log.event(cx.req, "end", json!({"request": said, "how": "kill_switch_already_on"}));
@@ -868,6 +912,26 @@ async fn handle(cx: &mut Ctx<'_>, client: &Client, spec: &Spec, said: &str, t0: 
             println!("    failed: {e:#}");
         }
         ("fast_path", (if r.is_ok() { "done" } else { "error" }, String::new()))
+    } else if let Some(steps) = cx.memory.replay(said) {
+        // Worked at least twice the same way: replay it without asking the model.
+        println!("  learned (no model) -> {}   (+{})", steps.join(" / "), ms(t0.elapsed()));
+        let mut how = "done";
+        for step in &steps {
+            let Some((cmd, flagged)) = parse_line(step) else { continue };
+            match cx.act(step, &cmd, flagged, spec.coords, (1, 1), t0).await {
+                Ok(true) => cx.steps.push(step.clone()),
+                Ok(false) => {}
+                Err(e) => {
+                    println!("    failed: {e:#}");
+                    how = "error";
+                    break;
+                }
+            }
+            // Let each step land; an app or page that is opening needs longer.
+            let wait = if matches!(cmd, Cmd::Open(_)) || step.to_lowercase().contains("enter") { 1500 } else { 150 };
+            tokio::time::sleep(Duration::from_millis(wait)).await;
+        }
+        ("learned", (how, String::new()))
     } else {
         println!("  screenshot agent: {said:?}");
         let r = agent(cx, client, spec, said, t0).await;
@@ -878,7 +942,22 @@ async fn handle(cx: &mut Ctx<'_>, client: &Client, spec: &Spec, said: &str, t0: 
         }))
     };
     println!("  total {}", ms(t0.elapsed()));
-    cx.log.event(cx.req, "end", json!({"request": said, "route": route, "how": how, "summary": summary, "total_ms": t0.elapsed().as_millis() as u64}));
+    let total_ms = t0.elapsed().as_millis() as u64;
+    cx.log.event(cx.req, "end", json!({"request": said, "route": route, "how": how, "summary": summary, "total_ms": total_ms, "steps": cx.steps}));
+    // Only live runs teach anything (in dry-run nothing happened on screen).
+    if cx.live && route != "fast_path" {
+        cx.memory.record(Episode {
+            id: unix_ms(),
+            request: said.to_string(),
+            route: route.into(),
+            how: how.into(),
+            steps: cx.steps.clone(),
+            turns: cx.turns,
+            total_ms,
+            reward: reward_for(how),
+            session: cx.session.clone(),
+        });
+    }
 }
 
 #[cfg(test)]

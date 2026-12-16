@@ -3,6 +3,7 @@
 
 mod accuracy;
 mod latency;
+mod memory;
 mod routing;
 mod run;
 mod llm;
@@ -20,6 +21,7 @@ async fn main() -> Result<()> {
         Some("accuracy") => accuracy::run(&args[1..]).await,
         Some("latency") => latency::run(&args[1..]).await,
         Some("run") => run::run(&args[1..]).await,
+        Some("stats") => memory::stats(),
         Some("routing") => routing::run(&args[1..]).await,
         Some("split") => latency::split(&args[1..]),
         Some("models") => {
@@ -28,6 +30,6 @@ async fn main() -> Result<()> {
             }
             Ok(())
         }
-        _ => bail!("usage: paraglide-poc run [--live] [--planner vendor:model] [--whisper base|small] | portal [--click X Y] | accuracy vendor:model ... | latency [--stt a,b] [--planner a,b] [--endpoint MS] | split [take.wav] | routing [--llm a,b] [--repeats N] | models vendor"),
+        _ => bail!("usage: paraglide-poc run [--live] [--planner vendor:model] [--whisper base|small] | stats | portal [--click X Y] | accuracy vendor:model ... | latency [--stt a,b] [--planner a,b] [--endpoint MS] | split [take.wav] | routing [--llm a,b] [--repeats N] | models vendor"),
     }
 }
