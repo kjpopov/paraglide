@@ -187,9 +187,25 @@ pub fn main(args: Vec<String>) -> anyhow::Result<()> {
                     hud.set_visible(true);
                     let _ = hud.set_ignore_cursor_events(false);
                 }
-                if v["event"] == "end" && cursor_shown {
-                    cursor_shown = false;
-                    cursor.set_visible(false);
+                // The pointer shows what happens next; it fades out by itself after done or an error.
+                if cursor_shown {
+                    let state = match v["event"].as_str() {
+                        Some("action") => Some(("thinking", "Looking…")),
+                        Some("ask") => Some(("paused", "Waiting for your OK")),
+                        Some("end") => {
+                            cursor_shown = false;
+                            Some(match v["how"].as_str() {
+                                Some("done") => ("done", "Done"),
+                                Some("kill_switch") => ("error", "Stopped: you took over"),
+                                Some("interrupted") => ("error", "Stopped"),
+                                _ => ("error", "Didn’t finish"),
+                            })
+                        }
+                        _ => None,
+                    };
+                    if let Some((s, label)) = state {
+                        let _ = cursor_webview.evaluate_script(&format!("state('{s}', '{label}')"));
+                    }
                 }
                 if asking && (v["event"] == "action" || v["event"] == "end") {
                     asking = false;

@@ -3,27 +3,47 @@
 <!-- Paraglide's own pointer: shown at the spot it is about to click. The tip sits at (20, 20). -->
 <style>
   html, body { margin: 0; background: transparent; overflow: hidden; font: 600 12.5px/1 Inter, "Segoe UI", "Adwaita Sans", Cantarell, system-ui, sans-serif; }
+  #c { --tip: #E85D04; --dot: #E85D04; transition: opacity .4s; }
+  #c.paused { --tip: #D97706; --dot: #F59E0B; }
+  #c.done { --dot: #22C55E; }
+  #c.error { --dot: #EF4444; animation: shake .4s; }
+  #c.gone { opacity: 0; }
+  #c.thinking #tag i { animation: pulse 1s ease-in-out infinite; }
+  #c.thinking #arrow { animation: breathe 1.2s ease-in-out infinite; }
+  @keyframes pulse { 50% { opacity: .25; transform: scale(.7); } }
+  @keyframes breathe { 50% { opacity: .6; } }
+  @keyframes shake { 20%, 60% { transform: translateX(-5px); } 40%, 80% { transform: translateX(5px); } }
+  #arrow path { fill: var(--tip); transition: fill .2s; }
   #arrow { position: absolute; left: 18px; top: 18px; width: 26px; height: 30px; filter: drop-shadow(0 2px 3px rgba(14,16,48,.35)); transform-origin: 2px 2px; transition: transform .12s; }
   #ring { position: absolute; left: 4px; top: 4px; width: 32px; height: 32px; box-sizing: border-box; border-radius: 50%; border: 2px solid #E85D04; opacity: 0; }
   #tag { position: absolute; left: 40px; top: 42px; max-width: 240px; display: flex; align-items: center; gap: 6px; padding: 6px 11px 6px 8px; border-radius: 999px;
          background: #1E2050; color: #fff; white-space: nowrap; box-shadow: 0 4px 14px rgba(14,16,48,.3); }
-  #tag i { width: 7px; height: 7px; border-radius: 50%; background: #E85D04; flex: none; }
+  #tag i { width: 7px; height: 7px; border-radius: 50%; background: var(--dot); flex: none; transition: background .2s; }
   #t { overflow: hidden; text-overflow: ellipsis; }
   .press #arrow { transform: scale(.82); }
   .press #ring { animation: ring .45s ease-out; }
   @keyframes ring { from { opacity: .9; transform: scale(.3); } to { opacity: 0; transform: scale(1.4); } }
-  @media (prefers-reduced-motion: reduce) { #arrow { transition: none; } .press #ring { animation: none; } }
+  @media (prefers-reduced-motion: reduce) { #arrow { transition: none; } .press #ring, #c.thinking #arrow, #c.thinking #tag i, #c.error { animation: none; } }
 </style></head>
 <body>
 <div id="c">
   <div id="ring"></div>
-  <svg id="arrow" viewBox="0 0 26 30" aria-hidden="true"><path d="M2 2 L2 24 L8 18.5 L12.5 28 L16.5 26.2 L12.2 17 L20 17 Z" fill="#E85D04" stroke="#fff" stroke-width="2" stroke-linejoin="round"/></svg>
+  <svg id="arrow" viewBox="0 0 26 30" aria-hidden="true"><path d="M2 2 L2 24 L8 18.5 L12.5 28 L16.5 26.2 L12.2 17 L20 17 Z" stroke="#fff" stroke-width="2" stroke-linejoin="round"/></svg>
   <div id="tag"><i></i><span id="t">Paraglide</span></div>
 </div>
 <script>
   const c = document.getElementById('c');
+  let fade;
+  // working (gliding, clicking) | thinking (waiting on the model) | paused (waiting for your OK)
+  // | done | error. Done and error fade out on their own.
+  function state(s, label) {
+    clearTimeout(fade);
+    c.className = s;
+    if (label) document.getElementById('t').textContent = label;
+    if (s === 'done' || s === 'error') fade = setTimeout(() => c.classList.add('gone'), 1400);
+  }
   function at(label, click) {
-    document.getElementById('t').textContent = label || 'Paraglide';
+    state('working', label || 'Paraglide');
     if (!click) return;
     c.classList.remove('press'); void c.offsetWidth; c.classList.add('press');
     setTimeout(() => c.classList.remove('press'), 300);
