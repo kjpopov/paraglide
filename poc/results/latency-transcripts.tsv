@@ -1,0 +1,30 @@
+groq:whisper-large-v3-turbo	cmd01.wav	Hullf, hey folks.
+groq:whisper-large-v3-turbo	cmd02.wav	Scroll down.
+groq:whisper-large-v3-turbo	cmd03.wav	Presenters
+groq:whisper-large-v3-turbo	cmd04.wav	Go back.
+groq:whisper-large-v3-turbo	cmd05.wav	They had a little.
+groq:whisper-large-v3-turbo	cmd06.wav	Click the search box.
+groq:whisper-large-v3-turbo	cmd07.wav	It's for the weather tomorrow.
+groq:whisper-large-v3-turbo	cmd08.wav	and go to GitHub.
+groq:whisper-large-v3-turbo	cmd09.wav	Finally, download folder.
+groq:whisper-large-v3-turbo	cmd10.wav	Close, Digg.
+local:base	cmd01.wav	and take folks.
+local:base	cmd02.wav	Scroll down.
+local:base	cmd03.wav	Present to you.
+local:base	cmd04.wav	Go back.
+local:base	cmd05.wav	David Lohan.
+local:base	cmd06.wav	Click these search box.
+local:base	cmd07.wav	Thanks for watching and I'll see you guys tomorrow.
+local:base	cmd08.wav	then go to get a book.
+local:base	cmd09.wav	Finally down on folder.
+local:base	cmd10.wav	Close to you.
+local:small	cmd01.wav	Open Firefox.
+local:small	cmd02.wav	Scroll down.
+local:small	cmd03.wav	Press Enter.
+local:small	cmd04.wav	Go back
+local:small	cmd05.wav	IPad lower.
+local:small	cmd06.wav	Click the search box.
+local:small	cmd07.wav	search for the weather tomorrow
+local:small	cmd08.wav	and go to GitHub.
+local:small	cmd09.wav	But find the download folder.
+local:small	cmd10.wav	Close the video.

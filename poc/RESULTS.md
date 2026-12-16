@@ -26,8 +26,83 @@ Still to check: clicks and keyboard input (covered by `poc run`), the GlobalShor
 
 ## Question 2: which fast model clicks accurately?
 
-_Pending._
+Test: 50 desktop items from ScreenSpot-v2 (Apache-2.0; 25 text targets, 25 icons, Windows and macOS). Screenshot scaled to a long edge of 1280 px, JPEG q80, plus the instruction ("close this window"). The model replies `click X Y`. A hit means the point lands inside the target box. Latency is one non-streamed request over a warm connection, with thinking off or set to minimal. Code: `src/accuracy.rs`. Raw replies: `results/accuracy-*.jsonl`.
+
+| Model | Coordinates | Hit rate | Median miss distance | Latency p50 / p95 |
+|---|---|---|---|---|
+| `openrouter:anthropic/claude-haiku-5.5` | pixels | **100%** (icons 25/25, text 25/25) | 3 px | 1784 / 2517 ms |
+| `openrouter:google/gemini-3.5-flash-lite` | 0–1000 | **98%** (25/25, 24/25) | 6 px | 1670 / 1887 ms |
+| `openrouter:openai/gpt-5.6-luna` | pixels | **92%** (21/25, 25/25) | 4 px | 1380 / 1917 ms |
+| `openrouter:google/gemini-3.8-flash` | 0–1000 | 90% (23/25, 22/25) | 3 px | 4267 / 14113 ms |
+| `gemini:gemini-3.5-flash-lite` (Google direct, free tier) | 0–1000 | 88% (21/25, 23/25) | 8 px | 4130 / 5903 ms |
+| **`jev:typesafe/jev-1.14`** (box question, via OpenRouter) | box | **84%** (icons 17/25, **text 25/25**) | 20 px | **1007 / 1188 ms** |
+| `openrouter:bytedance/ui-tars-1.5-7b` | pixels | 66% (11/25, 22/25) | 24 px | 1282 / 1643 ms |
+| `groq:qwen/qwen3.8-27b` | pixels | 20% | | ~500 ms |
+| `openrouter:qwen/qwen3.8-27b+cerebras` | pixels | 18% | 224 px | 1152 / 1818 ms |
+| `openrouter:qwen/qwen3.8-27b+cerebras` | 0–1000 | 16% | 276 px | 1023 / 1569 ms |
+
+**Jev, choosing from an element list with no image** (the Phase 2 accessibility-table path; 20 browser elements, 6 requests run twice, via OpenRouter, new connection per call): **12/12 correct, p50 627 ms, max 696 ms, $0.000036 per decision.** It was only unsure (confidence 0.6) when two search fields both matched.
+
+Findings:
+- **The fastest hosts serve the worst clicker.** Qwen 3.8 27B (the only vision model on Groq) misses about 80% of clicks on either coordinate grid, on Groq and Cerebras alike. Speed is useless if the click lands in the wrong place.
+- **Jev is the fastest accurate pointer** (about 1.0 s, 84%). It is perfect on text targets and weak on icons. An image puts Jev into TypeSafe's long-context mode, so it is slower than text-only.
+- **Jev's box confidence does not predict misses**: hits are about 84% at every confidence threshold from 0.3 to 0.8. So "low confidence → ask a bigger model" won't work.
+- **Text-only Jev choice over the element list is the fastest path to a correct click** (~620 ms, 12/12). This makes Phase 2's accessibility tables even more valuable.
+- Gemini 3.5 Flash-Lite via OpenRouter (98%, 1.7 s) is the most accurate fast option for pixel clicks. Through Google's free tier it was 2.5× slower and less reliable.
+- Groq's free tier allows **200k tokens per day** for its vision model, which is about 100 screenshot steps. That isn't enough for daily use.
+- Gemini 3.x on OpenRouter refuses "reasoning off", so minimal thinking is used. Gemini 3.8 Flash still spent about 170 output tokens on it, hence 4 s.
 
 ## Question 3: where does the time go?
 
-_Pending._
+Test: 10 recorded voice commands (`voice/`, Bluetooth headset, not committed). Each goes through Silero VAD → speech to text → planner (streamed) → input. Leading Bluetooth wake-up silence is trimmed (the always-open-mic design) and 1.5 s of quiet room noise is added at the end. Code: `src/latency.rs`. Log: `results/logs/latency.log`.
+
+**End of speech** (Silero VAD via `silero-vad-crs`: no ONNX runtime, 0.22 ms of compute per 32 ms chunk):
+
+| Silence threshold | Fires after the last word, p50 / p95 | Cut off mid-request |
+|---|---|---|
+| 200 ms | 324 / 420 ms | 0/10 |
+| 300 ms | 420 / 516 ms | 0/10 |
+| 500 ms | 612 / 708 ms | 0/10 |
+| 800 ms | 900 / 996 ms | 0/10 |
+
+**Speech to text** (audio up to the 300 ms endpoint):
+
+| STT | Latency p50 / p95 | Word error rate* |
+|---|---|---|
+| Groq `whisper-large-v3-turbo`, new connection each time | 510 / 653 ms | 66% |
+| Groq `whisper-large-v3-turbo`, connection kept open | **420 / 527 ms** | 66% |
+| local whisper.cpp `base`, CPU (6 threads) | 704 / 744 ms | 85% |
+| local whisper.cpp `small`, CPU (6 threads) | 2505 / 2797 ms | **30%** |
+
+\*The word error rates are **not valid**. The Bluetooth headset dropped the first words of several takes while it woke up. For example, "open a new tab and go to github dot com" contains only "...and go to GitHub". Its call-quality 16 kHz audio also hurts. Latency is valid; accuracy needs a re-recording with the mic already open.
+
+**Planner** (streamed, warm connection, one ScreenSpot screenshot + the true request):
+
+| Planner | First command line p50 / p95 |
+|---|---|
+| `openrouter:qwen/qwen3.8-27b+cerebras` | 1074 / 1239 ms (but misses ~80% of clicks) |
+| `openrouter:openai/gpt-5.6-luna` | 1416 / 2476 ms |
+| `openrouter:anthropic/claude-haiku-5.5` | 1564 / 2754 ms |
+
+**End of speech → first action visible** (VAD 300 ms + warm Groq STT + planner + 5.5 ms input):
+
+| Planner | Total p50 / p95 |
+|---|---|
+| GPT-5.6 Luna | 2170 / 3324 ms |
+| Claude Haiku 5.5 | 2403 / 3583 ms |
+| *(Jev element choice instead of a planner, estimated: 420 + 420 + ~620 + 5.5)* | *~1.5 s* |
+| *(fast-path command, estimated: 420 + 420 + ~1 + 5.5)* | *~0.85 s* |
+
+Findings:
+- **The planner is the biggest wait** (1.1–1.6 s, more than half the total). VAD and STT together are about 0.85 s. Input is 5.5 ms.
+- **Keeping the connection open saves about 90 ms** per STT call (510 → 420 ms), matching the ~100 ms TLS cost measured on this network.
+- **Local Whisper on CPU loses to Groq**: base is faster but much worse; small is better but takes 2.5 s. The GPU (Vulkan) build is untested.
+- A 200 ms threshold cut no one off on these short commands and saves about 100 ms. Longer requests with pauses still need testing.
+
+## Phase 2 decisions (proposed)
+
+1. **Jev-first routing.** Fast-path rules (~1 ms) → Jev chooses from the accessibility element list with no image (~0.6 s) → Jev box on the screenshot for named text targets (~1.0 s) → an LLM planner only for multi-step plans, typing and icons (GPT-5.6 Luna or Gemini 3.5 Flash-Lite, ~1.4–1.7 s). Jev also answers the quick yes/no checks: risk, request complete, step done.
+2. **STT:** Groq `whisper-large-v3-turbo` over a kept-open connection, pending a fair accuracy re-test. Local GPU Whisper stays an option for privacy.
+3. **VAD:** Silero via `silero-vad-crs`, with a 300 ms silence threshold to start (200 ms for fast-path matches).
+4. **Wayland:** the portal route works (question 1).
+5. **Not Groq for vision.** Its only vision model can't click accurately, and the free tier's daily token limit is too small.

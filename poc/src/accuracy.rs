@@ -75,7 +75,17 @@ pub async fn run(args: &[String]) -> Result<()> {
         let (mut hits, mut errors, mut lat, mut dists, mut tin, mut tout) = (0, 0, vec![], vec![], 0u64, 0u64);
         let mut by_kind = std::collections::BTreeMap::<String, (u32, u32)>::new();
         for (it, (jpeg, w, h, s)) in items.iter().zip(&prepared) {
-            let reply = client.chat(spec, &system_prompt(spec.coords, *w, *h), &it.instruction, Some(jpeg)).await;
+            let reply = if spec.vendor == "jev" {
+                // Jev answers with a box in fractions of the image; click its centre.
+                client.jev_box(&spec.model, &it.instruction, jpeg).await.map(|((fx, fy), conf, latency)| crate::llm::Reply {
+                    text: format!("click {:.0} {:.0} (box confidence {conf:?})", fx * 1000.0, fy * 1000.0),
+                    latency,
+                    tokens_in: 0,
+                    tokens_out: 0,
+                })
+            } else {
+                client.chat(spec, &system_prompt(spec.coords, *w, *h), &it.instruction, Some(jpeg)).await
+            };
             let (text, point, ms) = match reply {
                 Ok(r) => {
                     lat.push(r.latency.as_secs_f64() * 1000.0);

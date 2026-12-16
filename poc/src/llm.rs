@@ -36,7 +36,7 @@ impl Spec {
         let (vendor, model) = s.split_once(':').context("model spec is vendor:model")?;
         anyhow::ensure!(route.is_none() || vendor == "openrouter", "+upstream works with openrouter: only");
         // Gemini models point on a 0-1000 grid, whoever serves them (Google or OpenRouter).
-        let coords = coords.unwrap_or(if vendor == "gemini" || model.contains("gemini") { Coords::Norm1000 } else { Coords::Pixels });
+        let coords = coords.unwrap_or(if vendor == "gemini" || vendor == "jev" || model.contains("gemini") { Coords::Norm1000 } else { Coords::Pixels });
         base_url(vendor)?;
         Ok(Self { vendor: vendor.into(), model: model.into(), coords, route })
     }
@@ -56,12 +56,15 @@ fn base_url(vendor: &str) -> Result<&'static str> {
         "openrouter" => "https://openrouter.ai/api/v1",
         "cerebras" => "https://api.cerebras.ai/v1",
         "openai" => "https://api.openai.com/v1",
+        // TypeSafe Jev through OpenRouter's Decisions API (same OpenRouter key).
+        "jev" => "https://openrouter.ai/api/v1",
         _ => bail!("unknown vendor {vendor} (groq, gemini, openrouter, cerebras, openai)"),
     })
 }
 
 /// Env var first (GROQ_API_KEY ...), then `secret-tool lookup service paraglide provider <vendor>`.
 pub fn key(vendor: &str) -> Result<String> {
+    let vendor = if vendor == "jev" { "openrouter" } else { vendor };
     let var = format!("{}_API_KEY", vendor.to_uppercase());
     if let Ok(k) = std::env::var(&var) {
         if !k.is_empty() {
@@ -127,6 +130,8 @@ impl Client {
         // Speed over deliberation: switch thinking off where the vendor allows it.
         match spec.vendor.as_str() {
             "groq" => body["reasoning_effort"] = json!("none"),
+            // Gemini 3.x on OpenRouter refuses "off"; ask for the least thinking it allows.
+            "openrouter" if spec.model.contains("gemini") => body["reasoning"] = json!({"effort": "minimal"}),
             "openrouter" => body["reasoning"] = json!({"enabled": false}),
             _ => {}
         }
@@ -217,6 +222,30 @@ impl Client {
             .await?;
         let v: Value = resp.json().await?;
         Ok((v["text"].as_str().unwrap_or_default().trim().to_string(), t.elapsed()))
+    }
+
+    /// Jev `box` question: where is the described target? Returns its centre as fractions
+    /// of the image (x, y) and the box confidence.
+    pub async fn jev_box(&self, model: &str, instruction: &str, jpeg: &[u8]) -> Result<((f64, f64), Option<f64>, Duration)> {
+        use base64::Engine;
+        let b64 = base64::engine::general_purpose::STANDARD.encode(jpeg);
+        let body = json!({
+            "model": model,
+            "state": [
+                "A computer screenshot. The user wants to click a user interface element.",
+                {"type": "image_url", "image_url": {"url": format!("data:image/jpeg;base64,{b64}")}},
+            ],
+            "questions": {
+                "target": {"type": "box", "instructions": format!("The element to click for: {instruction}")},
+            },
+        });
+        let (resp, t) = self.post("jev", "decisions", |r| r.json(&body)).await?;
+        let v: Value = resp.json().await?;
+        let latency = t.elapsed();
+        let b = &v["answers"]["target"]["box"];
+        let f = |k: &str| b[k].as_f64().with_context(|| format!("no box.{k} in reply: {}", v["answers"]));
+        let centre = ((f("left")? + f("right")?) / 2.0, (f("top")? + f("bottom")?) / 2.0);
+        Ok((centre, v["answers"]["target"]["confidence"].as_f64(), latency))
     }
 
     /// Model ids the vendor lists (to pick candidates).

@@ -1,0 +1,44 @@
+10 clips: cmd01.wav cmd02.wav cmd03.wav cmd04.wav cmd05.wav cmd06.wav cmd07.wav cmd08.wav cmd09.wav cmd10.wav
+
+### End of speech (Silero VAD, 32 ms chunks)
+
+| silence threshold | fires after last word p50 / p95 | cut off mid-request | missed | VAD compute per chunk |
+|---|---|---|---|---|
+| 200 ms | 324 / 420 ms | 0/10 | 0 | 228 µs |
+| 300 ms | 420 / 516 ms | 0/10 | 0 | 223 µs |
+| 500 ms | 612 / 708 ms | 0/10 | 0 | 222 µs |
+| 800 ms | 900 / 996 ms | 0/10 | 0 | 222 µs |
+
+### Speech to text (audio up to the 300 ms endpoint)
+
+| STT | connection | latency p50 / p95 | word error rate | model load |
+|---|---|---|---|---|
+| `groq:whisper-large-v3-turbo` | cold (new each time) | 510 / 653 ms | 66% | - |
+| `groq:whisper-large-v3-turbo` | warm (kept open) | 420 / 527 ms | 66% | - |
+| `local:base` (CPU, 6 threads) | in-process | 704 / 744 ms | 85% | 0.1 s |
+| `local:small` (CPU, 6 threads) | in-process | 2505 / 2797 ms | 30% | 0.1 s |
+
+### Planner (streamed, warm connection, ScreenSpot screenshot + the true request)
+
+| planner | first token p50 / p95 | first command line p50 / p95 |
+|---|---|---|
+| `openrouter:anthropic/claude-haiku-5.5` | 1382 / 2693 ms | 1564 / 2754 ms |
+| `openrouter:openai/gpt-5.6-luna` | 1348 / 2476 ms | 1416 / 2476 ms |
+| `openrouter:qwen/qwen3.8-27b+cerebras` | 1064 / 1232 ms | 1074 / 1239 ms |
+
+### End of speech → first action visible (p50 / p95 of per-clip totals)
+
+| STT | planner | endpoint | STT | planner first line | input | **total** |
+|---|---|---|---|---|---|---|
+| `groq:whisper-large-v3-turbo cold` | `openrouter:anthropic/claude-haiku-5.5` | 420 ms | 510 ms | 1564 ms | 5.5 ms | **2497 / 3373 ms** |
+| `groq:whisper-large-v3-turbo cold` | `openrouter:openai/gpt-5.6-luna` | 420 ms | 510 ms | 1416 ms | 5.5 ms | **2399 / 3351 ms** |
+| `groq:whisper-large-v3-turbo cold` | `openrouter:qwen/qwen3.8-27b+cerebras` | 420 ms | 510 ms | 1074 ms | 5.5 ms | **2056 / 2264 ms** |
+| `groq:whisper-large-v3-turbo warm` | `openrouter:anthropic/claude-haiku-5.5` | 420 ms | 420 ms | 1564 ms | 5.5 ms | **2403 / 3583 ms** |
+| `groq:whisper-large-v3-turbo warm` | `openrouter:openai/gpt-5.6-luna` | 420 ms | 420 ms | 1416 ms | 5.5 ms | **2170 / 3324 ms** |
+| `groq:whisper-large-v3-turbo warm` | `openrouter:qwen/qwen3.8-27b+cerebras` | 420 ms | 420 ms | 1074 ms | 5.5 ms | **1868 / 2080 ms** |
+| `local:base` | `openrouter:anthropic/claude-haiku-5.5` | 420 ms | 704 ms | 1564 ms | 5.5 ms | **2695 / 3866 ms** |
+| `local:base` | `openrouter:openai/gpt-5.6-luna` | 420 ms | 704 ms | 1416 ms | 5.5 ms | **2633 / 3572 ms** |
+| `local:base` | `openrouter:qwen/qwen3.8-27b+cerebras` | 420 ms | 704 ms | 1074 ms | 5.5 ms | **2179 / 2413 ms** |
+| `local:small` | `openrouter:anthropic/claude-haiku-5.5` | 420 ms | 2505 ms | 1564 ms | 5.5 ms | **4555 / 5534 ms** |
+| `local:small` | `openrouter:openai/gpt-5.6-luna` | 420 ms | 2505 ms | 1416 ms | 5.5 ms | **4592 / 5555 ms** |
+| `local:small` | `openrouter:qwen/qwen3.8-27b+cerebras` | 420 ms | 2505 ms | 1074 ms | 5.5 ms | **4031 / 4466 ms** |

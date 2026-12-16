@@ -1,0 +1,5 @@
+...........................x.....xxx..xxx..x......  jev:typesafe/jev-1.14
+
+| model | coords | hit rate | median miss distance | latency p50 / p95 | tokens in / out per click | errors |
+|---|---|---|---|---|---|---|
+| `jev:typesafe/jev-1.14` | Norm1000 | **84%** (icon 17/25, text 25/25) | 20 px | 1007 / 1188 ms | 0 / 0 | 0 |

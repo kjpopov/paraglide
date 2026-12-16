@@ -1,0 +1,9 @@
+............x.....................................  openrouter:google/gemini-3.5-flash-lite
+.....x......x.....x........x............x.........  openrouter:google/gemini-3.8-flash
+xx.xxx.xx.xxxxxxxxxxx.xx.x.xxx.xxxxxxxxxxxxxxxxx.x  openrouter:qwen/qwen3.8-27b+cerebras
+
+| model | coords | hit rate | median miss distance | latency p50 / p95 | tokens in / out per click | errors |
+|---|---|---|---|---|---|---|
+| `openrouter:google/gemini-3.5-flash-lite` | Norm1000 | **98%** (icon 25/25, text 24/25) | 6 px | 1670 / 1887 ms | 1173 / 9 | 0 |
+| `openrouter:google/gemini-3.8-flash` | Norm1000 | **90%** (icon 23/25, text 22/25) | 3 px | 4267 / 14113 ms | 1173 / 170 | 0 |
+| `openrouter:qwen/qwen3.8-27b+cerebras` | Norm1000 | **16%** (icon 3/25, text 5/25) | 276 px | 1023 / 1569 ms | 987 / 9 | 0 |
