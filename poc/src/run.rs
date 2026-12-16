@@ -898,7 +898,7 @@ pub async fn run(args: &[String]) -> Result<()> {
                             cx.utt = id;
                             println!("  -> running while you talk: {cmd:?}");
                             log.event(cx.req, "early", json!({"utterance": id, "cmd": format!("{cmd:?}"), "partial": t}));
-                            if let Err(e) = cx.act(&format!("{cmd:?}"), &cmd, false, spec.coords, (1, 1), Instant::now()).await {
+                            if let Err(e) = cx.act(&step_line(&cmd), &cmd, false, spec.coords, (1, 1), Instant::now()).await {
                                 println!("    failed: {e:#}");
                             }
                         }
@@ -990,7 +990,7 @@ async fn run_cmds(cx: &mut Ctx<'_>, client: &Client, spec: &Spec, cmds: Vec<(Cmd
             });
             return (true, r);
         }
-        let line = format!("{cmd:?}");
+        let line = step_line(&cmd);
         match cx.act(&line, &cmd, flagged, spec.coords, (1, 1), t0).await {
             Ok(true) => cx.steps.push(step_line(&cmd)),
             Ok(false) => {}

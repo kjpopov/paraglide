@@ -1,0 +1,340 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Paraglide</title>
+<style>
+  :root {
+    --bg: #F6F7FB; --surface: #FFFFFF; --surface-2: #F0F1F7; --border: #E3E5EF;
+    --text: #151735; --text-2: #5A5D7A; --text-3: #8A8DA6;
+    --brand: #1E2050; --accent: #E85D04; --accent-soft: #FFF0E6;
+    --ok: #15803D; --ok-soft: #E8F6EE; --warn: #B45309; --warn-soft: #FEF3E2;
+    --err: #C62828; --err-soft: #FDECEC; --info: #4F46E5; --info-soft: #EEF0FF;
+    --shadow: 0 1px 2px rgba(21,23,53,.06), 0 4px 16px rgba(21,23,53,.06);
+    --radius: 14px; --ease: cubic-bezier(.2,.8,.2,1);
+    --font: Inter, "SF Pro Text", "Segoe UI Variable", "Segoe UI", "Adwaita Sans", Cantarell, system-ui, sans-serif;
+    --mono: "JetBrains Mono", "SF Mono", "Cascadia Code", "DejaVu Sans Mono", ui-monospace, monospace;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #0E0F1A; --surface: #171829; --surface-2: #1F2135; --border: #2A2D45;
+      --text: #ECEDF6; --text-2: #A9ACC6; --text-3: #7C7F9C;
+      --brand: #C9CBFF; --accent: #FF7A1A; --accent-soft: rgba(255,122,26,.14);
+      --ok: #4ADE80; --ok-soft: rgba(74,222,128,.12); --warn: #FBBF24; --warn-soft: rgba(251,191,36,.12);
+      --err: #F87171; --err-soft: rgba(248,113,113,.12); --info: #A5B4FC; --info-soft: rgba(165,180,252,.12);
+      --shadow: 0 1px 2px rgba(0,0,0,.3), 0 8px 24px rgba(0,0,0,.25);
+    }
+  }
+  * { box-sizing: border-box; margin: 0; }
+  html, body { height: 100%; }
+  body {
+    font: 14px/1.5 var(--font); color: var(--text); background: var(--bg);
+    display: flex; flex-direction: column; -webkit-font-smoothing: antialiased; overflow: hidden;
+  }
+  svg.i { width: 16px; height: 16px; flex: none; stroke: currentColor; fill: none; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+
+  /* Header */
+  header {
+    display: flex; align-items: center; gap: 10px; padding: 14px 16px 12px;
+    border-bottom: 1px solid var(--border); background: var(--surface);
+  }
+  .logo { width: 34px; height: 34px; border-radius: 10px; background: #fff; display: grid; place-items: center; box-shadow: var(--shadow); }
+  .logo svg { width: 28px; height: 28px; }
+  .title { font-weight: 650; font-size: 15px; letter-spacing: -.01em; }
+  .status { display: flex; align-items: center; gap: 6px; font-size: 12px; color: var(--text-2); }
+  .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--text-3); }
+  .status[data-s="listening"] .dot { background: var(--ok); box-shadow: 0 0 0 0 var(--ok); animation: pulse 2s infinite; }
+  .status[data-s="working"] .dot { background: var(--accent); }
+  .status[data-s="silent"] .dot, .status[data-s="error"] .dot { background: var(--err); }
+  .mode {
+    margin-left: auto; font-size: 11px; font-weight: 600; letter-spacing: .04em; text-transform: uppercase;
+    padding: 4px 9px; border-radius: 999px; background: var(--surface-2); color: var(--text-2);
+  }
+  .mode.live { background: var(--accent-soft); color: var(--accent); }
+  header { cursor: grab; user-select: none; -webkit-user-select: none; }
+  .close {
+    width: 32px; height: 32px; border-radius: 8px; border: 0; background: transparent; color: var(--text-3);
+    display: grid; place-items: center; cursor: pointer; margin-right: -6px; transition: background .15s var(--ease), color .15s;
+  }
+  .close:hover { background: var(--surface-2); color: var(--text); }
+
+  /* Feed */
+  main { flex: 1; overflow-y: auto; padding: 16px 16px 8px; scroll-behavior: smooth; }
+  .empty { height: 100%; display: flex; flex-direction: column; align-items: center; justify-content: center; text-align: center; gap: 6px; padding: 24px; }
+  .empty .big { width: 72px; height: 72px; border-radius: 20px; background: #fff; display: grid; place-items: center; box-shadow: var(--shadow); margin-bottom: 10px; }
+  .empty .big svg { width: 58px; height: 58px; }
+  .empty h1 { font-size: 20px; font-weight: 650; letter-spacing: -.02em; }
+  .empty p { color: var(--text-2); max-width: 280px; }
+  .chips { display: flex; flex-wrap: wrap; gap: 8px; justify-content: center; margin-top: 14px; }
+  .chip {
+    font: inherit; font-size: 13px; color: var(--text); background: var(--surface); border: 1px solid var(--border);
+    padding: 8px 12px; border-radius: 999px; cursor: pointer; min-height: 36px;
+    transition: border-color .15s var(--ease), transform .15s var(--ease);
+  }
+  .chip:hover { border-color: var(--accent); }
+  .chip:active { transform: scale(.97); }
+
+  .card {
+    background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius);
+    padding: 12px 14px; margin-bottom: 10px; box-shadow: var(--shadow);
+    animation: rise .24s var(--ease) both;
+  }
+  .card .top { display: flex; align-items: flex-start; gap: 8px; }
+  .card .said { font-weight: 600; font-size: 14.5px; line-height: 1.4; flex: 1; overflow-wrap: anywhere; }
+  .badge { font-size: 11px; font-weight: 600; padding: 2px 8px; border-radius: 999px; white-space: nowrap; margin-top: 1px; }
+  .badge.direct { background: var(--ok-soft); color: var(--ok); }
+  .badge.learned { background: var(--info-soft); color: var(--info); }
+  .badge.agent { background: var(--surface-2); color: var(--text-2); }
+  .steps { list-style: none; padding: 0; margin: 8px 0 0; display: grid; gap: 4px; }
+  .steps li { display: flex; align-items: center; gap: 8px; font-size: 13px; color: var(--text-2); animation: fade .2s var(--ease) both; }
+  .steps li .arg { font-family: var(--mono); font-size: 12px; color: var(--text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .steps li.fail { color: var(--err); }
+  .answer {
+    margin-top: 10px; padding: 10px 12px; border-radius: 10px; background: var(--surface-2);
+    border-left: 3px solid var(--accent); font-size: 13.5px; line-height: 1.55;
+  }
+  .foot { display: flex; align-items: center; gap: 6px; margin-top: 10px; font-size: 12px; color: var(--text-3); }
+  .foot.done { color: var(--ok); } .foot.unsure { color: var(--warn); } .foot.bad { color: var(--err); }
+  .foot .t { margin-left: auto; font-variant-numeric: tabular-nums; color: var(--text-3); }
+  .spin { width: 14px; height: 14px; border-radius: 50%; border: 2px solid var(--border); border-top-color: var(--accent); animation: spin .8s linear infinite; }
+
+  .hearing {
+    display: flex; align-items: center; gap: 10px; padding: 10px 14px; margin-bottom: 10px;
+    border-radius: var(--radius); border: 1px dashed var(--accent); background: var(--accent-soft); color: var(--text);
+  }
+  .bars { display: flex; gap: 3px; align-items: center; height: 16px; }
+  .bars i { width: 3px; height: 100%; border-radius: 2px; background: var(--accent); animation: bar 1s var(--ease) infinite; }
+  .bars i:nth-child(2) { animation-delay: .15s } .bars i:nth-child(3) { animation-delay: .3s } .bars i:nth-child(4) { animation-delay: .45s }
+  .hearing .txt { font-style: italic; overflow-wrap: anywhere; }
+
+  /* Confirmation sheet */
+  .sheet {
+    position: fixed; left: 12px; right: 12px; bottom: 12px; z-index: 40;
+    background: var(--surface); border: 1px solid var(--border); border-radius: 18px; padding: 16px;
+    box-shadow: 0 12px 40px rgba(0,0,0,.25); animation: up .22s var(--ease) both;
+  }
+  .scrim { position: fixed; inset: 0; background: rgba(10,11,25,.45); z-index: 30; animation: fade .2s both; }
+  .sheet h2 { font-size: 15px; font-weight: 650; display: flex; align-items: center; gap: 8px; }
+  .sheet h2 svg { color: var(--warn); width: 18px; height: 18px; }
+  .sheet p { color: var(--text-2); font-size: 13px; margin-top: 4px; }
+  .sheet code { display: block; margin-top: 10px; padding: 10px 12px; border-radius: 10px; background: var(--surface-2); font: 12.5px/1.5 var(--mono); overflow-wrap: anywhere; }
+  .row { display: flex; gap: 8px; margin-top: 14px; }
+  .btn {
+    flex: 1; font: inherit; font-weight: 600; min-height: 44px; border-radius: 12px; cursor: pointer;
+    border: 1px solid var(--border); background: var(--surface); color: var(--text);
+    transition: filter .15s var(--ease), transform .15s var(--ease);
+  }
+  .btn:active { transform: scale(.98); }
+  .btn.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+  .btn.primary:hover { filter: brightness(1.06); }
+  .hint { text-align: center; font-size: 11.5px; color: var(--text-3); margin-top: 8px; }
+
+  /* Composer */
+  footer { padding: 10px 12px 12px; border-top: 1px solid var(--border); background: var(--surface); }
+  form { display: flex; gap: 8px; align-items: center; }
+  .field {
+    flex: 1; display: flex; align-items: center; gap: 8px; padding: 0 12px; min-height: 44px;
+    border: 1px solid var(--border); border-radius: 12px; background: var(--bg);
+    transition: border-color .15s var(--ease), box-shadow .15s var(--ease);
+  }
+  .field:focus-within { border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }
+  .field svg { color: var(--text-3); }
+  .field.on svg { color: var(--ok); }
+  input { flex: 1; border: 0; outline: 0; background: transparent; font: inherit; color: var(--text); min-width: 0; }
+  input::placeholder { color: var(--text-3); }
+  .send {
+    width: 44px; height: 44px; border-radius: 12px; border: 0; cursor: pointer; display: grid; place-items: center;
+    background: var(--brand); color: var(--bg); transition: transform .15s var(--ease), opacity .15s;
+  }
+  .send:disabled { opacity: .4; cursor: default; }
+  .send:not(:disabled):active { transform: scale(.95); }
+  .send svg { width: 18px; height: 18px; }
+  .tip { display: flex; align-items: center; gap: 6px; font-size: 11.5px; color: var(--text-3); margin-top: 8px; }
+  :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+  .fatal { margin: 16px; padding: 14px; border-radius: var(--radius); background: var(--err-soft); color: var(--err); }
+  .boot { height: 100%; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 12px; color: var(--text-2); }
+  .boot .spin { width: 22px; height: 22px; }
+
+  @keyframes rise { from { opacity: 0; transform: translateY(6px) } to { opacity: 1; transform: none } }
+  @keyframes up { from { opacity: 0; transform: translateY(16px) } to { opacity: 1; transform: none } }
+  @keyframes fade { from { opacity: 0 } to { opacity: 1 } }
+  @keyframes spin { to { transform: rotate(360deg) } }
+  @keyframes bar { 0%, 100% { transform: scaleY(.3) } 50% { transform: scaleY(1) } }
+  @keyframes pulse { 0% { box-shadow: 0 0 0 0 rgba(21,128,61,.45) } 70% { box-shadow: 0 0 0 6px rgba(21,128,61,0) } 100% { box-shadow: 0 0 0 0 rgba(21,128,61,0) } }
+  @media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation: none !important; transition: none !important; } }
+</style>
+</head>
+<body>
+<header>
+  <div class="logo" aria-hidden="true">%LOGO%</div>
+  <div>
+    <div class="title">Paraglide</div>
+    <div class="status" id="status" data-s="starting" role="status" aria-live="polite"><span class="dot"></span><span id="statusText">Starting…</span></div>
+  </div>
+  <span class="mode" id="mode">Dry run</span>
+  <button class="close" id="close" aria-label="Close Paraglide"><svg class="i" viewBox="0 0 24 24"><path d="M18 6 6 18M6 6l12 12"/></svg></button>
+</header>
+<main id="feed" aria-live="polite"></main>
+<footer>
+  <form id="composer" autocomplete="off">
+    <label class="field" id="field">
+      <svg class="i" viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="2" width="6" height="12" rx="3"/><path d="M5 10a7 7 0 0 0 14 0M12 17v5"/></svg>
+      <input id="input" aria-label="Type a request" placeholder="Speak, or type a request…">
+    </label>
+    <button class="send" id="send" type="submit" aria-label="Send" disabled>
+      <svg class="i" viewBox="0 0 24 24"><path d="M5 12h14M13 6l6 6-6 6"/></svg>
+    </button>
+  </form>
+  <div class="tip"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="3"/><path d="M3 8h5V3"/></svg>Stop anytime: move the mouse into a screen corner.</div>
+</footer>
+
+<script>
+const ICON = {
+  search: '<circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/>',
+  open: '<path d="M14 4h6v6M20 4l-9 9M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5"/>',
+  press: '<rect x="2" y="6" width="20" height="12" rx="2"/><path d="M6 10h.01M10 10h.01M14 10h.01M18 10h.01M7 14h10"/>',
+  type: '<path d="M4 7V5h16v2M9 19h6M12 5v14"/>',
+  scroll: '<path d="M12 5v14M6 13l6 6 6-6"/>',
+  click: '<path d="m4 4 7 17 2.5-7.5L21 11z"/>',
+  look: '<path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/>',
+  done: '<path d="M20 6 9 17l-5-5"/>',
+  warn: '<path d="M12 3 2 20h20L12 3zM12 10v4M12 17h.01"/>',
+  x: '<path d="M18 6 6 18M6 6l12 12"/>',
+  shield: '<path d="M12 3 4 6v6c0 5 3.5 8 8 9 4.5-1 8-4 8-9V6l-8-3z"/><path d="M12 8v4M12 15h.01"/>',
+};
+const svg = (k) => `<svg class="i" viewBox="0 0 24 24" aria-hidden="true">${ICON[k] || ICON.click}</svg>`;
+const esc = (s) => String(s ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+const $ = (id) => document.getElementById(id);
+const send = (text) => window.ipc.postMessage(JSON.stringify({ type: 'send', text }));
+
+const S = { ready: false, live: false, mic: null, working: 0, partial: '', held: '', ask: null, fatal: null, reqs: [] };
+const req = (id) => {
+  let r = S.reqs.find((r) => r.id === id);
+  if (!r) { r = { id, said: '', route: '', how: '', steps: [], summary: '', ms: 0, unsure: false }; S.reqs.push(r); }
+  return r;
+};
+// A step line from the agent ("search \"cats\"", "click 250 82 \"Search\"", "press ctrl+t") as verb + argument.
+const step = (line) => {
+  const m = String(line).trim().match(/^(\w+)\s*(.*)$/) || [null, 'click', line];
+  const verb = m[1].toLowerCase();
+  let arg = m[2].replace(/\s+RISKY$/i, '');
+  const q = arg.match(/"([^"]*)"/);
+  if (q) arg = q[1];
+  const label = { search: 'Search', open: 'Open', press: 'Press', type: 'Type', scroll: 'Scroll', click: 'Click', look: 'Look', done: 'Done' }[verb] || verb;
+  return { verb, label, arg };
+};
+
+window.pg = {
+  on(e) {
+    const id = e.req ?? 0, s = (k) => e[k] ?? '';
+    switch (e.event) {
+      case 'mode': S.live = !!e.live; break;
+      case 'session': S.ready = true; break;
+      case 'mic': S.mic = !!e.signal; break;
+      case 'partial': S.partial = s('text'); break;
+      case 'held': S.held = s('text'); S.partial = ''; break;
+      case 'heard': case 'typed': S.partial = ''; S.held = ''; req(id).said = s('text'); S.working = id; break;
+      case 'understood': req(id).said = s('text'); break;
+      case 'early': { const r = req(id); r.said = s('partial'); r.route = 'direct'; r.how = 'done'; break; }
+      case 'ignored': S.reqs = S.reqs.filter((r) => r.id !== id); S.working = 0; break;
+      case 'ask': S.ask = { id, line: s('line') }; break;
+      case 'action': {
+        S.ask = null;
+        const failed = e.error != null || e.confirmed === false;
+        req(id).steps.push({ ...step(s('line')), failed });
+        break;
+      }
+      case 'end': {
+        S.ask = null; S.working = 0;
+        const r = req(id);
+        if (!r.said) r.said = s('request');
+        Object.assign(r, { route: s('route'), how: s('how'), summary: s('summary'), ms: e.total_ms || 0 });
+        break;
+      }
+      case 'done_check': if (e.done === false) { const r = [...S.reqs].reverse().find((r) => r.said === s('for')); if (r) r.unsure = true; } break;
+      case 'error': req(id).summary = 'Error: ' + s('error'); break;
+      case 'fatal': S.fatal = s('error'); break;
+    }
+    render();
+  },
+};
+
+function statusOf() {
+  if (S.fatal) return ['error', 'Could not start'];
+  if (!S.ready) return ['starting', 'Starting…'];
+  if (S.ask) return ['working', 'Waiting for you'];
+  if (S.working) return ['working', 'Working…'];
+  if (S.mic === false) return ['silent', 'Mic is silent'];
+  return ['listening', 'Listening'];
+}
+
+function card(r) {
+  const badge = { direct: ['direct', 'Instant'], learned: ['learned', 'Learned'], agent: ['agent', 'Agent'] }[r.route];
+  const steps = r.steps.map((st) => `<li class="${st.failed ? 'fail' : ''}">${svg(st.verb)}<span>${esc(st.label)}</span><span class="arg">${esc(st.arg)}</span></li>`).join('');
+  let foot;
+  if (!r.how) foot = `<div class="foot"><span class="spin" aria-hidden="true"></span>Working…</div>`;
+  else {
+    const t = `<span class="t">${(r.ms / 1000).toFixed(1)} s</span>`;
+    if (r.how === 'done' && r.unsure) foot = `<div class="foot unsure">${svg('warn')}Done? The screen doesn't clearly show it${t}</div>`;
+    else if (r.how === 'done') foot = `<div class="foot done">${svg('done')}Done${t}</div>`;
+    else if (r.how === 'dry_run') foot = `<div class="foot">${svg('look')}Dry run: shown, not done${t}</div>`;
+    else if (r.how === 'interrupted') foot = `<div class="foot">${svg('x')}Interrupted${t}</div>`;
+    else foot = `<div class="foot bad">${svg('x')}${esc(r.how.replace(/_/g, ' '))}${t}</div>`;
+  }
+  return `<article class="card"><div class="top"><div class="said">${esc(r.said || '…')}</div>${badge ? `<span class="badge ${badge[0]}">${badge[1]}</span>` : ''}</div>
+    ${steps ? `<ul class="steps">${steps}</ul>` : ''}${r.summary ? `<div class="answer">${esc(r.summary)}</div>` : ''}${foot}</article>`;
+}
+
+let lastHtml = '';
+function render() {
+  const [s, text] = statusOf();
+  $('status').dataset.s = s; $('statusText').textContent = text;
+  $('mode').textContent = S.live ? 'Live' : 'Dry run'; $('mode').classList.toggle('live', S.live);
+  $('field').classList.toggle('on', S.mic === true);
+  let html;
+  if (S.fatal) html = `<div class="fatal"><strong>Paraglide could not start.</strong><br>${esc(S.fatal)}</div>`;
+  else if (!S.ready) html = `<div class="boot"><span class="spin"></span>Loading speech-to-text and screen access…</div>`;
+  else {
+    const hearing = S.held ? `<div class="hearing"><div class="bars"><i></i><i></i><i></i><i></i></div><span class="txt">${esc(S.held)} — waiting for the rest</span></div>`
+      : S.partial ? `<div class="hearing"><div class="bars"><i></i><i></i><i></i><i></i></div><span class="txt">${esc(S.partial)}</span></div>` : '';
+    html = S.reqs.length || hearing ? S.reqs.map(card).join('') + hearing
+      : `<div class="empty"><div class="big">${document.querySelector('.logo').innerHTML}</div><h1>Just say it.</h1>
+         <p>Paraglide is listening. Ask in your own words, or try one of these.</p>
+         <div class="chips">${['What is the latest DeepSeek model?', 'Open a new tab and go to YouTube', 'Scroll down a bit'].map((c) => `<button class="chip" data-say="${esc(c)}">${esc(c)}</button>`).join('')}</div></div>`;
+  }
+  if (S.ask) html += `<div class="scrim"></div><div class="sheet" role="alertdialog" aria-labelledby="askT"><h2 id="askT">${svg('shield')}Allow this step?</h2>
+    <p>This could send, delete or change something. Nothing happens until you allow it.</p><code>${esc(S.ask.line)}</code>
+    <div class="row"><button class="btn" id="skip">Skip</button><button class="btn primary" id="allow">Allow</button></div>
+    <div class="hint">or say “yes” · Esc skips</div></div>`;
+  if (html !== lastHtml) {
+    const feed = $('feed'), atBottom = feed.scrollHeight - feed.scrollTop - feed.clientHeight < 40;
+    feed.innerHTML = html; lastHtml = html;
+    if (atBottom) feed.scrollTop = feed.scrollHeight;
+    if (S.ask) $('skip').focus();
+  }
+}
+
+$('feed').addEventListener('click', (ev) => {
+  const t = ev.target.closest('button'); if (!t) return;
+  if (t.dataset.say) send(t.dataset.say);
+  if (t.id === 'allow') send('y');
+  if (t.id === 'skip') send('n');
+});
+document.addEventListener('keydown', (ev) => { if (ev.key === 'Escape' && S.ask) send('n'); });
+// The window has no system frame: the header moves it.
+document.querySelector('header').addEventListener('mousedown', (ev) => {
+  if (ev.button === 0 && !ev.target.closest('button')) window.ipc.postMessage(JSON.stringify({ type: 'drag' }));
+});
+$('close').addEventListener('click', () => window.ipc.postMessage(JSON.stringify({ type: 'close' })));
+$('input').addEventListener('input', () => { $('send').disabled = !$('input').value.trim(); });
+$('composer').addEventListener('submit', (ev) => {
+  ev.preventDefault();
+  const v = $('input').value.trim(); if (!v) return;
+  send(v); $('input').value = ''; $('send').disabled = true;
+});
+render();
+window.ipc.postMessage(JSON.stringify({ type: 'ready' }));
+</script>
+</body>
+</html>

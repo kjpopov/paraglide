@@ -30,7 +30,7 @@ choice is backed by a measurement in [poc/RESULTS.md](poc/RESULTS.md).
 
 ## Try it (Linux, GNOME on Wayland)
 
-Needs Rust, PipeWire, a Vulkan GPU driver (for local speech-to-text), and an
+Needs Rust, PipeWire, WebKitGTK 4.1, a Vulkan GPU driver (for local speech-to-text), and an
 [OpenRouter](https://openrouter.ai) key.
 
 ```sh
@@ -50,8 +50,10 @@ The first run asks GNOME for permission to share the screen and control input. A
   runs while you're still speaking, and the rest runs 300 ms after you stop. If you pause
   mid-sentence ("search for..."), it waits for the rest. Speaking again interrupts it. You can
   also type.
-- **Simple commands run instantly**, with no model: `open firefox`, `go to github dot com`,
-  `scroll a bit`, `what is the latest DeepSeek model` (a Google search), `press ctrl+l`.
+- **Say it your way.** A fast model reads what you said ("search on google for deepseek",
+  "open a new tab and go to youtube", "a little bit more") and turns it into actions; it starts
+  while you're still talking. Anything that needs the screen ("click the first result", "find the
+  cheapest flight to Mumbai") goes to the screenshot agent.
 - **Risky steps ask first.** Sending, deleting, paying and similar steps wait for your "yes" (or the Yes button).
 - **Kill switch:** move the mouse into any screen corner.
 
