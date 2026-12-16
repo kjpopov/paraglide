@@ -17,24 +17,34 @@ pub struct Spec {
     pub vendor: String,
     pub model: String,
     pub coords: Coords,
+    /// OpenRouter only: pin the upstream provider (`openrouter:model+cerebras`), no fallback.
+    pub route: Option<String>,
 }
 
 impl Spec {
-    /// `vendor:model[@pixels|@norm1000]`; Gemini defaults to its 0-1000 grid.
+    /// `vendor:model[+upstream][@pixels|@norm1000]`; Gemini defaults to its 0-1000 grid.
     pub fn parse(s: &str) -> Result<Self> {
         let (s, coords) = match s.rsplit_once('@') {
             Some((s, "pixels")) => (s, Some(Coords::Pixels)),
             Some((s, "norm1000")) => (s, Some(Coords::Norm1000)),
             _ => (s, None),
         };
+        let (s, route) = match s.rsplit_once('+') {
+            Some((s, r)) => (s, Some(r.to_string())),
+            None => (s, None),
+        };
         let (vendor, model) = s.split_once(':').context("model spec is vendor:model")?;
+        anyhow::ensure!(route.is_none() || vendor == "openrouter", "+upstream works with openrouter: only");
         let coords = coords.unwrap_or(if vendor == "gemini" { Coords::Norm1000 } else { Coords::Pixels });
         base_url(vendor)?;
-        Ok(Self { vendor: vendor.into(), model: model.into(), coords })
+        Ok(Self { vendor: vendor.into(), model: model.into(), coords, route })
     }
 
     pub fn label(&self) -> String {
-        format!("{}:{}", self.vendor, self.model)
+        match &self.route {
+            Some(r) => format!("{}:{}+{r}", self.vendor, self.model),
+            None => format!("{}:{}", self.vendor, self.model),
+        }
     }
 }
 
@@ -96,7 +106,7 @@ impl Client {
             let b64 = base64::engine::general_purpose::STANDARD.encode(j);
             content.push(json!({"type": "image_url", "image_url": {"url": format!("data:image/jpeg;base64,{b64}")}}));
         }
-        let body = json!({
+        let mut body = json!({
             "model": spec.model,
             "temperature": 0,
             "max_tokens": 64,
@@ -105,6 +115,9 @@ impl Client {
                 {"role": "user", "content": content},
             ],
         });
+        if let Some(r) = &spec.route {
+            body["provider"] = json!({"order": [r], "allow_fallbacks": false});
+        }
         let key = key(&spec.vendor)?;
         let t = Instant::now();
         let resp = self
