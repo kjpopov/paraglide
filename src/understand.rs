@@ -15,7 +15,8 @@ You turn what someone just said to their computer into actions. Reply with lines
 Commands, one per line:\n\
 search \"words\"       a web search shown in the browser (best for questions and anything recent)\n\
 open \"url or app\"    a website (a full URL) or an app by its name\n\
-press KEYS           e.g. ctrl+t new tab, ctrl+w close tab, alt+left back, f5 reload, enter, home\n\
+press KEYS           e.g. ctrl+t new tab, ctrl+w close tab, alt+left back, f5 reload, enter, home;\n\
+                     media keys: volumeup, volumedown, mute, playpause, nexttrack, prevtrack\n\
 type \"text\"          type into whatever is focused\n\
 scroll down N | scroll up N   (N mouse-wheel steps, 1-10; \"a bit\" is 3)\n\
 look \"goal\"          anything that needs to see the screen: clicking, reading, choosing, filling in,\n\
@@ -26,6 +27,8 @@ wait      they stopped mid-sentence (\"search for...\", \"I want you to\", \"and
 ignore    not a request: filler, thanks, talking to someone else\n\
 good      they say the last result was right (\"perfect\", \"that worked\")\n\
 bad       they say the last result was wrong (\"no, that's wrong\", \"not that\")\n\
+stop      they want you to stop what you're doing for them, nothing else (\"stop\", \"cancel\",\n\
+          \"never mind\"); shutting down or closing things is a command, not stop\n\
 \n\
 Rules:\n\
 - Do what you can without seeing the screen first, then look if more is needed. Two lines:\n\
@@ -35,8 +38,15 @@ Rules:\n\
 - A search holds only what to search for: \"search on google for deepseek\" -> search \"deepseek\".\n\
 - Websites get their real URL: \"artificial analysis\" -> open \"https://artificialanalysis.ai\".\n\
 - Searches and URLs open in the browser by themselves: don't open the browser first.\n\
+- Searching inside a site (the one they're on, or one they name): open the site's search URL when\n\
+  you know it, no need to look: \"search lofi beats\" on YouTube ->\n\
+  open \"https://www.youtube.com/results?search_query=lofi+beats\"\n\
 - End a line with RISKY if it sends, posts, buys, deletes, closes unsaved work, shuts down or runs\n\
   terminal commands.\n\
+- If they correct or replace their previous request (\"no wait, Brave\", \"actually make it Chrome\"),\n\
+  start with the line: instead\n\
+  then the commands for the corrected request in full.\n\
+- Volume and media: use the media keys (\"volume down\" -> press volumedown, \"pause it\" -> press playpause).\n\
 - Speech-to-text mishears: answer what they meant.";
 
 /// What the model made of an utterance.
@@ -48,6 +58,10 @@ pub struct Understood {
     pub feedback: Option<f32>,
     /// Commands in order, with their RISKY flag. A `Look` hands the rest to the screenshot agent.
     pub cmds: Vec<(Cmd, bool)>,
+    /// "stop": end what is running, do nothing else.
+    pub stop: bool,
+    /// A correction of the previous request: it replaces what is running.
+    pub instead: bool,
     /// The model's reply, for the log.
     pub raw: String,
 }
@@ -60,6 +74,8 @@ pub fn parse(reply: &str) -> Understood {
             "ignore" => u.ignore = true,
             "good" => u.feedback = Some(1.0),
             "bad" => u.feedback = Some(-1.0),
+            "stop" => u.stop = true,
+            "instead" => u.instead = true,
             _ => u.cmds.extend(parse_line(line)),
         }
     }
@@ -85,7 +101,7 @@ pub async fn understand(client: Client, said: String, browser: String, previous:
 }
 
 pub fn user_prompt(said: &str, browser: &str, previous: Option<&str>) -> String {
-    let prev = previous.map_or(String::new(), |p| format!("Their previous request: {p}\n"));
+    let prev = previous.map_or(String::new(), |p| format!("Their previous request (it may still be running): {p}\n"));
     format!("The browser is {browser}.\n{prev}They said: {said}")
 }
 
@@ -138,7 +154,9 @@ fn norm(s: &str) -> String {
 }
 
 fn check(u: &Understood, want: &Value) -> bool {
-    let kind = if u.wait {
+    let kind = if u.stop {
+        "stop"
+    } else if u.wait {
         "wait"
     } else if u.ignore {
         "ignore"
@@ -167,6 +185,7 @@ fn check(u: &Understood, want: &Value) -> bool {
             "scroll" => cmds().any(|c| matches!(c, Cmd::Scroll(n) if (*n > 0) == (s == "down"))),
             "any_of" => v.as_array().unwrap().iter().any(|o| cmds().any(|c| line(c) == o.as_str().unwrap_or_default())),
             "risky" => u.cmds.iter().any(|(_, r)| *r),
+            "instead" => u.instead == v.as_bool().unwrap_or(true),
             _ => false,
         }
     })

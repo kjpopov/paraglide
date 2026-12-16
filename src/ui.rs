@@ -5,7 +5,7 @@
 use std::sync::atomic::Ordering;
 
 use serde_json::{json, Value};
-use tao::dpi::LogicalSize;
+use tao::dpi::{LogicalSize, PhysicalPosition};
 use tao::event::{Event, WindowEvent};
 use tao::event_loop::{ControlFlow, EventLoopBuilder};
 use tao::window::{Icon, WindowBuilder};
@@ -16,10 +16,14 @@ const LOGO_SVG: &str = include_str!("../assets/logo.svg");
 const ICON_PNG: &[u8] = include_bytes!("../assets/icon-256.png");
 
 pub fn main(args: Vec<String>) -> anyhow::Result<()> {
+    // GNOME on Wayland lets no window keep itself on top or choose where it goes, and the live
+    // overlay needs both: use XWayland when it is there.
+    #[cfg(target_os = "linux")]
+    gdk::set_allowed_backends("x11,wayland");
     let event_loop = EventLoopBuilder::<Value>::with_user_event().build();
     let proxy = event_loop.create_proxy();
 
-    // Agent events -> the window's event loop -> the page.
+    // Agent events -> the window's event loop -> both pages.
     let (tx, rx) = std::sync::mpsc::channel::<Value>();
     let _ = crate::run::UI.set(tx);
     let p = proxy.clone();
@@ -51,60 +55,105 @@ pub fn main(args: Vec<String>) -> anyhow::Result<()> {
         .with_window_icon(Icon::from_rgba(icon.into_raw(), w, h).ok())
         .build(&event_loop)?;
 
-    let ready = proxy.clone();
-    let builder = WebViewBuilder::new()
-        .with_html(PAGE.replace("%LOGO%", LOGO_SVG))
-        .with_ipc_handler(move |req| {
+    // The live overlay: while the agent works the window is minimized and this small strip shows
+    // what it hears and does. It never takes focus and clicks go through it.
+    let hud_size = LogicalSize::new(500.0, 96.0);
+    let hud = {
+        use tao::platform::unix::WindowBuilderExtUnix;
+        WindowBuilder::new()
+            .with_title("Paraglide overlay")
+            .with_inner_size(hud_size)
+            .with_resizable(false)
+            .with_decorations(false)
+            .with_always_on_top(true)
+            .with_focused(false)
+            .with_focusable(false)
+            .with_visible(false)
+            .with_skip_taskbar(true)
+            .build(&event_loop)?
+    };
+    if let Some(m) = window.current_monitor() {
+        let (scale, area) = (m.scale_factor(), m.size());
+        let size = hud_size.to_physical::<f64>(scale);
+        hud.set_outer_position(PhysicalPosition::new(area.width as f64 - size.width - 24.0 * scale, area.height as f64 - size.height - 32.0 * scale));
+    }
+
+    let page = PAGE.replace("%LOGO%", LOGO_SVG);
+    let ipc = |p: tao::event_loop::EventLoopProxy<Value>, who: &'static str| {
+        move |req: wry::http::Request<String>| {
             let Ok(msg) = serde_json::from_str::<Value>(req.body()) else { return };
             match msg["type"].as_str() {
                 Some("send") => crate::run::send_typed(msg["text"].as_str().unwrap_or_default().to_string()),
                 Some(t @ ("ready" | "drag" | "close" | "minimize" | "maximize")) => {
-                    let _ = ready.send_event(json!({"event": format!("__{t}")}));
+                    let _ = p.send_event(json!({"event": format!("__{t}"), "from": who}));
                 }
                 _ => {}
             }
-        });
+        }
+    };
+    let main_view = WebViewBuilder::new().with_html(page.clone()).with_ipc_handler(ipc(proxy.clone(), "main"));
+    let hud_view = WebViewBuilder::new().with_html(page).with_initialization_script("window.HUD = true;").with_ipc_handler(ipc(proxy.clone(), "hud"));
     #[cfg(target_os = "linux")]
-    let webview = {
+    let (webview, hud_webview) = {
         use tao::platform::unix::WindowExtUnix;
         use wry::WebViewBuilderExtUnix;
-        builder.build_gtk(window.default_vbox().expect("gtk window"))?
+        (main_view.build_gtk(window.default_vbox().expect("gtk window"))?, hud_view.build_gtk(hud.default_vbox().expect("gtk window"))?)
     };
     #[cfg(not(target_os = "linux"))]
-    let webview = builder.build(&window)?;
+    let (webview, hud_webview) = (main_view.build(&window)?, hud_view.build(&hud)?);
 
     crate::run::WINDOW_UP.store(true, Ordering::Relaxed);
-    // Events that arrive before the page has loaded wait here.
-    let mut queue: Option<Vec<Value>> = Some(Vec::new());
+    // Every event goes to both pages; a page that loads late gets all of them first.
+    let mut history: Vec<String> = Vec::new();
+    let (mut main_ready, mut hud_ready) = (false, false);
+    let send = |view: &wry::WebView, e: &str| {
+        let _ = view.evaluate_script(&format!("pg.on({e})"));
+    };
     event_loop.run(move |event, _, flow| {
         *flow = ControlFlow::Wait;
         match event {
             Event::UserEvent(v) if v["event"] == "__ready" => {
-                for e in queue.take().unwrap_or_default() {
-                    let _ = webview.evaluate_script(&format!("pg.on({e})"));
+                let (view, ready) = if v["from"] == "hud" { (&hud_webview, &mut hud_ready) } else { (&webview, &mut main_ready) };
+                for e in &history {
+                    send(view, e);
                 }
+                *ready = true;
             }
             Event::UserEvent(v) if v["event"] == "__drag" => {
                 let _ = window.drag_window();
             }
             Event::UserEvent(v) if v["event"] == "__close" => *flow = ControlFlow::Exit,
-            Event::UserEvent(v) if v["event"] == "__minimize" || v["event"] == "__hide" => window.set_minimized(true),
+            Event::UserEvent(v) if v["event"] == "__minimize" => window.set_minimized(true),
             Event::UserEvent(v) if v["event"] == "__maximize" => window.set_maximized(!window.is_maximized()),
-            // A risky step waits for Allow/Skip: bring the window back for it.
-            Event::UserEvent(v) if v["event"] == "ask" => {
-                window.set_minimized(false);
-                window.set_focus();
-                crate::run::WINDOW_UP.store(true, Ordering::Relaxed);
-                let _ = webview.evaluate_script(&format!("pg.on({v})"));
+            // The agent is about to work on the desktop: out of the way, overlay on.
+            Event::UserEvent(v) if v["event"] == "__hide" => {
+                window.set_minimized(true);
+                hud.set_visible(true);
+                hud.set_always_on_top(true);
+                let _ = hud.set_ignore_cursor_events(true); // only once it is on screen (tao needs its GDK window)
             }
-            Event::WindowEvent { event: WindowEvent::Focused(true), .. } => crate::run::WINDOW_UP.store(true, Ordering::Relaxed),
-            Event::UserEvent(v) => match &mut queue {
-                Some(q) => q.push(v),
-                None => {
-                    let _ = webview.evaluate_script(&format!("pg.on({v})"));
+            Event::UserEvent(v) => {
+                // A risky step waits for Allow/Skip: bring the window back for it.
+                if v["event"] == "ask" {
+                    hud.set_visible(false);
+                    window.set_minimized(false);
+                    window.set_focus();
+                    crate::run::WINDOW_UP.store(true, Ordering::Relaxed);
                 }
-            },
-            Event::WindowEvent { event: WindowEvent::CloseRequested, .. } => *flow = ControlFlow::Exit,
+                let e = v.to_string();
+                if main_ready {
+                    send(&webview, &e);
+                }
+                if hud_ready {
+                    send(&hud_webview, &e);
+                }
+                history.push(e);
+            }
+            Event::WindowEvent { window_id, event: WindowEvent::Focused(true), .. } if window_id == window.id() => {
+                hud.set_visible(false);
+                crate::run::WINDOW_UP.store(true, Ordering::Relaxed);
+            }
+            Event::WindowEvent { window_id, event: WindowEvent::CloseRequested, .. } if window_id == window.id() => *flow = ControlFlow::Exit,
             _ => {}
         }
     })

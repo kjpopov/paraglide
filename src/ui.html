@@ -152,6 +152,25 @@
   .boot { min-height: calc(100vh - 220px); display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 12px; color: var(--text-2); }
   .boot .spin { width: 24px; height: 24px; }
 
+  /* Live overlay (window.HUD): a strip in the corner while the agent works */
+  #hud { display: none; }
+  body.hud { background: var(--surface); }
+  body.hud .app, body.hud #modal { display: none; }
+  body.hud #hud { display: flex; flex-direction: column; justify-content: center; gap: 6px; height: 100vh; padding: 0 16px; border: 1px solid var(--border); border-left: 4px solid var(--accent); }
+  .h-top { display: flex; align-items: center; gap: 8px; font-size: 13px; }
+  .h-top .mark svg { width: 22px; height: 22px; display: block; }
+  .h-top b { font-weight: 650; }
+  .h-top .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--ok); }
+  .h-top .dot.busy { background: var(--accent); }
+  .h-tag { font-size: 10.5px; font-weight: 700; letter-spacing: .05em; text-transform: uppercase; color: var(--accent); background: var(--accent-soft); padding: 2px 7px; border-radius: 999px; }
+  .h-count { margin-left: auto; flex: none; white-space: nowrap; font-variant-numeric: tabular-nums; color: var(--text-2); }
+  .h-top > * { flex: none; } .h-top { min-width: 0; }
+  .h-count b { color: var(--text); font-size: 15px; }
+  .h-line { display: flex; align-items: center; gap: 8px; font-size: 14px; white-space: nowrap; overflow: hidden; }
+  .h-line span { overflow: hidden; text-overflow: ellipsis; }
+  .h-line .q { font-style: italic; color: var(--text-2); }
+  .h-line .ok { color: var(--ok); display: flex; }
+
   @media (max-width: 900px) { .app { grid-template-columns: 1fr; } aside { display: none; } .ideas { grid-template-columns: 1fr; } }
   @keyframes rise { from { opacity: 0; transform: translateY(6px) } to { opacity: 1; transform: none } }
   @keyframes pop { from { opacity: 0; transform: scale(.96) } to { opacity: 1; transform: none } }
@@ -218,11 +237,16 @@
         <input id="input" aria-label="Type a request" placeholder="Speak, or type a request…">
         <button class="send" id="send" type="submit" disabled>Send<svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14M13 6l6 6-6 6"/></svg></button>
       </form>
-      <div class="hint" id="hint">The mic is always on. Speaking again interrupts what's running.</div>
+      <div class="hint" id="hint">The mic is always on. Keep talking: new requests wait their turn; say “stop” or correct it to change what's running.</div>
     </div></div>
   </div>
 </div>
 <div id="modal"></div>
+<div id="hud" aria-live="polite">
+  <div class="h-top"><span class="mark" id="hMark"></span><span class="dot" id="hDot"></span><b id="hState">Listening</b><span class="h-tag" id="hTag">Real time</span>
+    <span class="h-count"><b id="hTasks">0</b> <span id="hWord">tasks</span> · <b id="hTime">0.0 s</b></span></div>
+  <div class="h-line" id="hLine"><span class="q">Just speak</span></div>
+</div>
 
 <script>
 const ICON = {
@@ -249,6 +273,9 @@ const post = (m) => window.ipc.postMessage(JSON.stringify(m));
 const send = (text) => post({ type: 'send', text });
 const model = (m) => String(m || '–').replace(/^[a-z]+:/, '').replace(/^[^/]+\//, '').replace(/\+.*$/, '');
 
+// A run of requests close together: the overlay counts them and times them, for real.
+const streak = { start: 0, last: 0, tasks: 0 };
+const touch = () => { const now = performance.now(); if (!streak.start || (now - streak.last > 20000 && !S.working)) Object.assign(streak, { start: now, tasks: 0 }); streak.last = now; };
 const S = { ready: false, live: false, mic: null, micName: '', info: {}, working: 0, partial: '', held: '', ask: null, fatal: null, reqs: [] };
 const req = (id) => {
   let r = S.reqs.find((r) => r.id === id);
@@ -275,9 +302,10 @@ window.pg = {
       case 'mic': S.mic = !!e.signal; S.micName = s('source'); break;
       case 'partial': S.partial = s('text'); break;
       case 'held': S.held = s('text'); S.partial = ''; break;
-      case 'heard': case 'typed': S.partial = ''; S.held = ''; req(id).said = s('text'); S.working = id; break;
+      case 'heard': case 'typed': S.partial = ''; S.held = ''; req(id).said = s('text'); S.working = id; touch(); break;
+      case 'stopped': { const r = req(id); r.said = s('text'); r.how = 'stopped'; S.working = 0; break; }
       case 'understood': req(id).said = s('text'); break;
-      case 'early': { const r = req(id); r.said = s('partial'); r.route = 'direct'; r.how = 'done'; break; }
+      case 'early': { const r = req(id); r.said = s('partial'); r.route = 'direct'; r.how = 'done'; touch(); streak.tasks++; break; }
       case 'ignored': S.reqs = S.reqs.filter((r) => r.id !== id); S.working = 0; break;
       case 'ask': S.ask = { id, line: s('line') }; break;
       case 'action': {
@@ -291,6 +319,7 @@ window.pg = {
         const r = req(id);
         if (!r.said) r.said = s('request');
         Object.assign(r, { route: s('route'), how: s('how'), summary: s('summary'), ms: e.total_ms || 0 });
+        if (r.how === 'done' || r.how === 'dry_run') { touch(); streak.tasks++; }
         break;
       }
       case 'done_check': if (e.done === false) { const r = [...S.reqs].reverse().find((r) => r.said === s('for')); if (r) r.unsure = true; } break;
@@ -321,6 +350,7 @@ function card(r) {
     else if (r.how === 'done') foot = `<div class="foot done">${svg('done')}Done${t}</div>`;
     else if (r.how === 'dry_run') foot = `<div class="foot">${svg('look')}Dry run: shown, not done${t}</div>`;
     else if (r.how === 'interrupted') foot = `<div class="foot">${svg('x')}Interrupted${t}</div>`;
+    else if (r.how === 'stopped') foot = `<div class="foot">${svg('x')}Stopped what was running</div>`;
     else foot = `<div class="foot bad">${svg('x')}${esc(r.how.replace(/_/g, ' '))}${t}</div>`;
   }
   return `<article class="card" id="r${r.id}"><div class="top"><div class="said">${esc(r.said || '…')}</div>${badge ? `<span class="badge ${badge[0]}">${badge[1]}</span>` : ''}</div>
@@ -357,8 +387,25 @@ function sidebar() {
   $('history').innerHTML = hist || '<li class="muted">Your requests show up here.</li>';
 }
 
+function hud() {
+  const [s, text] = statusOf();
+  $('hState').textContent = text; $('hDot').classList.toggle('busy', s === 'working');
+  $('hTag').textContent = S.live ? 'Live · real time' : 'Dry run';
+  $('hTasks').textContent = streak.tasks; $('hWord').textContent = streak.tasks === 1 ? 'task' : 'tasks';
+  const end = S.working ? performance.now() : streak.last;
+  $('hTime').textContent = streak.start ? ((end - streak.start) / 1000).toFixed(1) + ' s' : '0.0 s';
+  const cur = S.reqs.find((r) => r.id === S.working), last = [...S.reqs].reverse().find((r) => r.how);
+  let line;
+  if (S.partial || S.held) line = `<div class="bars"><i></i><i></i><i></i><i></i></div><span class="q">${esc(S.partial || S.held)}</span>`;
+  else if (cur) { const st = cur.steps[cur.steps.length - 1]; line = `<span class="spin"></span><span>${esc(cur.said)}${st ? ` · ${esc(st.label)} ${esc(st.arg)}` : ''}</span>`; }
+  else if (last) line = `<span class="ok">${svg(last.how === 'done' ? 'done' : 'x')}</span><span>${esc(last.said)} · ${(last.ms / 1000).toFixed(1)} s</span>`;
+  else line = '<span class="q">Just speak</span>';
+  if ($('hLine').innerHTML !== line) $('hLine').innerHTML = line;
+}
+
 let lastHtml = '', lastModal = '';
 function render() {
+  if (window.HUD) return hud();
   sidebar();
   $('micIcon').classList.toggle('on', S.mic === true);
   let html;
@@ -403,6 +450,11 @@ $('composer').addEventListener('submit', (ev) => {
   const v = $('input').value.trim(); if (!v) return;
   send(v); $('input').value = ''; $('send').disabled = true;
 });
+if (window.HUD) {
+  document.body.classList.add('hud');
+  $('hMark').innerHTML = document.querySelector('.brand .mark').innerHTML;
+  setInterval(() => { if (S.working) hud(); }, 100);
+}
 render();
 post({ type: 'ready' });
 </script>

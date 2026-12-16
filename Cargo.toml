@@ -27,3 +27,7 @@ wry = "0.58.2"
 default = ["gpu"]
 # Local Whisper on the GPU through Vulkan (279 ms vs 2.5 s on CPU for whisper small). Build without: --no-default-features
 gpu = ["whisper-rs/vulkan"]
+
+[target.'cfg(target_os = "linux")'.dependencies]
+# Already used by tao; picks XWayland for the window so the live overlay can stay on top.
+gdk = "0.19"

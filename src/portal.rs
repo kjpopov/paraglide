@@ -223,6 +223,13 @@ pub fn named_keysym(name: &str) -> Option<i32> {
         "shift" => 0xffe1,
         "alt" => 0xffe9,
         "super" | "meta" | "win" | "cmd" => 0xffeb,
+        // XF86 media keys
+        "volumeup" | "volume_up" => 0x1008ff13,
+        "volumedown" | "volume_down" => 0x1008ff11,
+        "mute" | "volumemute" => 0x1008ff12,
+        "playpause" | "play" | "pause" => 0x1008ff14,
+        "nexttrack" | "next" => 0x1008ff17,
+        "prevtrack" | "previous" => 0x1008ff16,
         f if f.len() > 1 && f.starts_with('f') && f[1..].parse::<i32>().is_ok_and(|k| (1..=12).contains(&k)) => 0xffbe + f[1..].parse::<i32>().unwrap() - 1,
         c if c.chars().count() == 1 => char_keysym(c.chars().next().unwrap()),
         _ => return None,

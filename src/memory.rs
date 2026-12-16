@@ -4,7 +4,7 @@
 //! - saying "that's wrong" / "good job" sets the previous one to -1 / +1
 //!
 //! The planner is shown what worked (and what failed) for similar requests: accuracy.
-//! A request that worked twice with the same position-free steps is replayed without the
+//! A request that worked before with position-free steps is replayed without the
 //! model: speed. Stored in ~/.local/state/paraglide/memory.jsonl (local, never in git); it is
 //! also a ready dataset for fine-tuning later.
 //! ponytail: word-overlap similarity, not embeddings; fine at thousands of episodes.
@@ -152,8 +152,8 @@ impl Memory {
         out
     }
 
-    /// Steps to replay without the model: the same request (same words) worked at least twice with
-    /// identical steps that don't click by position, start by opening something, and never failed since.
+    /// Steps to replay without the model: the same request (same words) worked last time, with steps
+    /// that don't click by position, look at the screen or need a yes.
     pub fn replay(&self, said: &str) -> Option<Vec<String>> {
         let key = words(said);
         let same: Vec<&Episode> = self.episodes.iter().filter(|e| words(&e.request) == key && !e.steps.is_empty()).collect();
@@ -167,7 +167,7 @@ impl Memory {
             let l = s.to_lowercase();
             !l.starts_with("click") && !l.starts_with("look") && !l.ends_with("risky")
         });
-        (wins >= 2 && safe).then(|| last.steps.clone())
+        (wins >= 1 && safe).then(|| last.steps.clone())
     }
 }
 
@@ -235,12 +235,13 @@ mod tests {
     }
 
     #[test]
-    fn replays_only_repeated_position_free_wins() {
+    fn replays_only_position_free_wins() {
         let steps = ["open \"Brave\"", "press ctrl+l", "type \"github.com\"", "press enter"];
         let m = mem(vec![ep(1, "go to github", &steps, 1.0), ep(2, "Go to GitHub.", &steps, 1.0)]);
         assert_eq!(m.replay("go to github"), Some(steps.iter().map(|s| s.to_string()).collect()));
         let m = mem(vec![ep(1, "go to github", &steps, 1.0)]);
-        assert_eq!(m.replay("go to github"), None, "one win is not enough");
+        assert!(m.replay("go to github").is_some(), "one win is enough for position-free steps");
+        assert_eq!(m.replay("go to gitlab"), None, "only the same words");
         let clicks = ["open \"Brave\"", "click 10 20 \"GitHub\""];
         let m = mem(vec![ep(1, "go to github", &clicks, 1.0), ep(2, "go to github", &clicks, 1.0)]);
         assert_eq!(m.replay("go to github"), None, "clicks by position are never replayed");

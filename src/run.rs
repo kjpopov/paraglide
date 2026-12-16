@@ -445,6 +445,17 @@ struct Ctx<'a> {
     last: Option<String>,
     /// A background check of the last "done": (episode id, request, Jev's answer).
     check: Option<(u64, String, tokio::task::JoinHandle<Result<(bool, Duration)>>)>,
+    /// Speech heard while a request runs, already being understood, oldest first.
+    ahead: Vec<Ahead>,
+}
+
+/// An utterance heard while a request ran, understood right away so it is ready when its turn comes.
+struct Ahead {
+    id: u64,
+    task: Option<tokio::task::JoinHandle<Result<Understood>>>,
+    understood: Option<Understood>,
+    /// Its "stop" or correction already ended a request.
+    acted: bool,
 }
 
 /// Words that make Enter or a Send button deliver a message to someone.
@@ -489,35 +500,60 @@ impl Ctx<'_> {
         Ok((if noise { String::new() } else { raw.clone() }, raw, dt))
     }
 
-    /// New speech (not noise) or typing while a request runs replaces that request. More of the
-    /// utterance being acted on (or the start of a new one) just waits its turn.
-    fn interrupted_by(&mut self, event: Event) -> bool {
+    /// Speech or typing while a request runs waits its turn. New speech is transcribed and
+    /// understood at once, so it is ready when its turn comes (and `stop_asked` can see a "stop").
+    fn intake(&mut self, client: &Client, event: Event) {
         match event {
-            Event::Partial { .. } => {
-                self.pending.push_back(event);
-                false
-            }
-            Event::Spoken { id, .. } if id == self.utt => {
-                self.pending.push_back(event);
-                false
-            }
-            Event::Spoken { id, audio, ended } => match self.hear(&audio) {
+            Event::Spoken { id, audio, ended } if id != self.utt => match self.hear(&audio) {
                 Ok((text, raw, stt)) if !text.is_empty() => {
+                    let (c, t, b, prev) = (client.clone(), text.clone(), self.browser.clone(), Some(self.request.clone()));
+                    let task = Some(tokio::spawn(crate::understand::understand(c, t, b, prev)));
+                    self.ahead.push(Ahead { id, task, understood: None, acted: false });
                     self.pending.push_back(Event::Heard { id, text, raw, audio, ended, stt });
-                    true
                 }
-                Ok((_, raw, _)) => {
-                    self.log.event(self.req, "ignored_noise", json!({"raw": raw}));
-                    false
-                }
-                Err(_) => false,
+                Ok((_, raw, _)) => self.log.event(self.req, "ignored_noise", json!({"raw": raw})),
+                Err(_) => {}
             },
-            Event::Typed(t) if t.trim().is_empty() => false,
-            other => {
-                self.pending.push_back(other);
-                true
+            Event::Typed(t) if t.trim().is_empty() => {}
+            other => self.pending.push_back(other),
+        }
+    }
+
+    /// Did something said since this request started ask to stop it, or correct it? Then whatever
+    /// was said before that is dropped too: the stop or correction comes next.
+    async fn stop_asked(&mut self) -> bool {
+        let mut by = None;
+        for a in &mut self.ahead {
+            if let Some(h) = a.task.as_mut().filter(|h| h.is_finished()) {
+                a.understood = h.await.ok().and_then(Result::ok);
+                a.task = None;
+            }
+            if !a.acted && a.understood.as_ref().is_some_and(|u| u.stop || u.instead) {
+                a.acted = true;
+                by = Some(a.id);
+                break;
             }
         }
+        let Some(by) = by else { return false };
+        let before: Vec<u64> = self.ahead.iter().take_while(|a| a.id != by).map(|a| a.id).collect();
+        self.ahead.retain(|a| !before.contains(&a.id));
+        self.pending.retain(|e| !matches!(e, Event::Heard { id, .. } if before.contains(id)));
+        true
+    }
+
+    /// Sleep, still taking in speech; true when it asks to stop what is running.
+    async fn pause(&mut self, client: &Client, wait: Duration) -> bool {
+        let t = Instant::now();
+        while t.elapsed() < wait {
+            tokio::time::sleep(Duration::from_millis(50).min(wait.saturating_sub(t.elapsed()))).await;
+            while let Ok(ev) = self.events.try_recv() {
+                self.intake(client, ev);
+            }
+            if self.stop_asked().await {
+                return true;
+            }
+        }
+        false
     }
 
     /// Wait for a yes: typed y/yes, or spoken yes/yeah/do it/go ahead.
@@ -647,17 +683,23 @@ async fn agent(cx: &mut Ctx<'_>, client: &Client, spec: &Spec, said: &str, t0: I
             enum Next {
                 Line(String),
                 Event(Event),
+                Tick,
                 End,
             }
             loop {
                 let next = tokio::select! {
                     l = rx.recv() => l.map_or(Next::End, Next::Line),
                     Some(ev) = cx.events.recv() => Next::Event(ev),
+                    _ = tokio::time::sleep(Duration::from_millis(100)) => Next::Tick,
                 };
                 let line = match next {
                     Next::End => break,
                     Next::Event(ev) => {
-                        if cx.interrupted_by(ev) {
+                        cx.intake(client, ev);
+                        continue;
+                    }
+                    Next::Tick => {
+                        if cx.stop_asked().await {
                             interrupted = true;
                             break;
                         }
@@ -715,7 +757,7 @@ async fn agent(cx: &mut Ctx<'_>, client: &Client, spec: &Spec, said: &str, t0: I
             return Ok(("kill_switch", String::new()));
         }
         if interrupted {
-            println!("  interrupted by a new request");
+            println!("  stopped: you said stop or corrected it");
             return Ok(("interrupted", String::new()));
         }
         if let Some(s) = summary {
@@ -742,11 +784,12 @@ async fn agent(cx: &mut Ctx<'_>, client: &Client, spec: &Spec, said: &str, t0: I
                 println!("  STOPPED: mouse in a screen corner");
                 return Ok(("kill_switch", String::new()));
             }
-            if let Ok(ev) = cx.events.try_recv() {
-                if cx.interrupted_by(ev) {
-                    println!("  interrupted by a new request");
-                    return Ok(("interrupted", String::new()));
-                }
+            while let Ok(ev) = cx.events.try_recv() {
+                cx.intake(client, ev);
+            }
+            if cx.stop_asked().await {
+                println!("  stopped: you said stop or corrected it");
+                return Ok(("interrupted", String::new()));
             }
             let f = *cx.d.frames.lock().unwrap();
             if f != frames {
@@ -862,6 +905,7 @@ pub async fn run(args: &[String]) -> Result<()> {
         request: String::new(),
         last: None,
         check: None,
+        ahead: Vec::new(),
     };
     // While you talk, the newest transcript is understood in the background (one call at a time),
     // so the answer is usually ready when you stop. Commands that two understandings in a row agree
@@ -974,11 +1018,25 @@ pub async fn run(args: &[String]) -> Result<()> {
                 }
                 let said = joined(&held, &heard);
                 held = None;
-                // The understanding of what you said: ready from while you talked if the words match.
+                let ahead = cx.ahead.iter().position(|a| a.id == id).map(|p| cx.ahead.remove(p));
+                // Worked before with position-free steps: replay it, no model call to wait for.
+                if talked.ran.is_empty() && cx.memory.replay(&said).is_some() && !(live && cx.memory.rephrase_of_last(&said, unix_ms())) {
+                    println!("  heard: {said:?}   (end of speech +{} · speech-to-text {})", ms(waited), ms(dt));
+                    handle(&mut cx, &client, &spec, &said, None, ended).await;
+                    println!("\nlistening: just speak, or type a command (q quits)");
+                    continue;
+                }
+                // The understanding of what you said: ready from while you talked (or while the last
+                // request ran) if the words match.
                 let t_u = Instant::now();
-                let ready = match (talked.utt == id, talked.task, talked.done) {
-                    (true, Some((t, h)), _) if same_text(&t, &said) => h.await.ok().and_then(Result::ok),
-                    (true, _, Some((t, u))) if same_text(&t, &said) => Some(u),
+                let ready = match (talked.utt == id, talked.task, talked.done, ahead) {
+                    (_, _, _, Some(a)) if said == heard => match (a.understood, a.task) {
+                        (Some(u), _) => Some(u),
+                        (None, Some(h)) => h.await.ok().and_then(Result::ok),
+                        _ => None,
+                    },
+                    (true, Some((t, h)), _, _) if same_text(&t, &said) => h.await.ok().and_then(Result::ok),
+                    (true, _, Some((t, u)), _) if same_text(&t, &said) => Some(u),
                     _ => None,
                 };
                 let early = ready.is_some();
@@ -994,6 +1052,11 @@ pub async fn run(args: &[String]) -> Result<()> {
                     },
                 };
                 log.event(cx.req, "understood", json!({"text": said, "reply": u.raw, "wait_ms": t_u.elapsed().as_millis() as u64, "ready_while_talking": early}));
+                if u.stop {
+                    println!("  stop: {said:?}");
+                    log.event(cx.req, "stopped", json!({"text": said}));
+                    continue;
+                }
                 if u.wait {
                     println!("  ... waiting for the rest: {said:?}");
                     log.event(cx.req, "held", json!({"text": said}));
@@ -1041,7 +1104,10 @@ async fn run_cmds(cx: &mut Ctx<'_>, client: &Client, spec: &Spec, cmds: Vec<(Cmd
         // Let each step land before the next; a page or app that is opening needs longer.
         if i + 1 < n {
             let slow = matches!(cmd, Cmd::Open(_) | Cmd::Search(_)) || matches!(&cmd, Cmd::Press(k) if k.contains("enter"));
-            tokio::time::sleep(Duration::from_millis(if slow { 1500 } else { 150 })).await;
+            if cx.pause(client, Duration::from_millis(if slow { 1500 } else { 150 })).await {
+                println!("  stopped: you said stop or corrected it");
+                return (false, ("interrupted", String::new()));
+            }
         }
     }
     (false, ("done", String::new()))
@@ -1096,7 +1162,7 @@ async fn handle(cx: &mut Ctx<'_>, client: &Client, spec: &Spec, said: &str, unde
         cx.log.event(cx.req, "end", json!({"request": said, "how": "kill_switch_already_on"}));
         return;
     }
-    let replay = cx.memory.replay(said);
+    let replay = cx.memory.replay(said).filter(|_| !(cx.live && cx.memory.rephrase_of_last(said, unix_ms())));
     let u = match (&replay, understood) {
         (Some(_), _) => Understood::default(),
         (None, Some(u)) => u,
@@ -1134,7 +1200,7 @@ async fn handle(cx: &mut Ctx<'_>, client: &Client, spec: &Spec, said: &str, unde
     }
     cx.make_room().await;
     let (route, (how, summary)) = if let Some(steps) = replay {
-        // Worked at least twice the same way: replay it without asking any model.
+        // Worked last time with position-free steps: replay it without asking any model.
         println!("  learned (no model) -> {}   (+{})", steps.join(" / "), ms(t0.elapsed()));
         let cmds = steps.iter().filter_map(|s| parse_line(s)).collect();
         ("learned", run_cmds(cx, client, spec, cmds, t0).await.1)

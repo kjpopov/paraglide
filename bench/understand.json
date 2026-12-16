@@ -262,5 +262,82 @@
   "want": {
    "search_has": "new york"
   }
+ },
+ {
+  "said": "stop",
+  "context": "find the cheapest flight to Mumbai next Friday",
+  "want": {
+   "kind": "stop"
+  }
+ },
+ {
+  "said": "never mind",
+  "context": "open my inbox and summarize the latest email",
+  "want": {
+   "kind": "stop"
+  }
+ },
+ {
+  "said": "no wait, Brave",
+  "context": "open Firefox",
+  "want": {
+   "instead": true,
+   "open_has": "brave"
+  }
+ },
+ {
+  "said": "actually search for Rust instead",
+  "context": "search for Go tutorials",
+  "want": {
+   "instead": true,
+   "search_has": "rust"
+  }
+ },
+ {
+  "said": "volume down",
+  "context": "play lofi beats on YouTube",
+  "want": {
+   "press": "volumedown",
+   "instead": false
+  }
+ },
+ {
+  "said": "pause it",
+  "context": "play lofi beats on YouTube",
+  "want": {
+   "press": "playpause"
+  }
+ },
+ {
+  "said": "open Files",
+  "context": "volume down",
+  "want": {
+   "open_has": "files",
+   "instead": false
+  }
+ },
+ {
+  "said": "new tab, YouTube",
+  "context": "open Brave and search for DeepSeek",
+  "want": {
+   "press": "ctrl+t",
+   "open_has": "youtube",
+   "instead": false
+  }
+ },
+ {
+  "said": "search lofi beats",
+  "context": "new tab, YouTube",
+  "want": {
+   "open_has": "youtube.com/results",
+   "kind": "do"
+  }
+ },
+ {
+  "said": "play the first one",
+  "context": "search lofi beats on YouTube",
+  "want": {
+   "kind": "look"
+  }
  }
 ]

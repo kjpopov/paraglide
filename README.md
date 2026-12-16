@@ -46,8 +46,10 @@ The first run asks GNOME for permission to share the screen and control input. A
 
 - **Just speak.** The mic is always on. In "open brave **and** search for cats", the first part
   runs while you're still speaking, and the rest runs 300 ms after you stop. If you pause
-  mid-sentence ("search for..."), it waits for the rest. Speaking again interrupts it. You can
-  also type.
+  mid-sentence ("search for..."), it waits for the rest. You can also type.
+- **Talk at full speed.** Say the next thing while the last one runs: it is understood right
+  away and runs as soon as its turn comes. "Stop" stops what's running, and a correction
+  ("open Firefox... no wait, Brave") replaces it.
 - **Say it your way.** A fast model reads what you said ("search on google for deepseek",
   "open a new tab and go to youtube", "a little bit more") and turns it into actions; it starts
   while you're still talking. Anything that needs the screen ("click the first result", "find the
@@ -66,7 +68,10 @@ The first run asks GNOME for permission to share the screen and control input. A
    agent that looks, acts and repeats until it's done. Risky steps wait for your OK.
 4. **Learn.** Every live request is checked and scored, so what worked is reused next time.
 
-While it acts, the app window minimizes itself so it doesn't cover what it's working on.
+While it acts, the app window minimizes itself so it doesn't cover what it's working on, and a
+small overlay in the corner shows what it hears, what it's doing, and a task count with a timer.
+The overlay never takes focus and clicks go through it. (On GNOME it runs through XWayland: Wayland
+doesn't let a window keep itself on top.)
 
 ## It learns from every session
 
@@ -76,7 +81,8 @@ and -0.5 when you interrupt it. Repeating a request within 15 s marks the last t
 (Jev) checks the screen in the background, and a doubtful `done` stops counting as a success.
 
 - **Accuracy:** for similar requests, the model sees the steps that worked and the ones that failed.
-- **Speed:** a request that worked twice the same way is replayed without calling the model.
+- **Speed:** a request that worked before (with no clicks by position) is replayed without
+  calling any model.
 - `cargo run --release -- stats` shows success rate, speed and replays per session.
 
 ## What it records

@@ -57,7 +57,7 @@
   <text class="lane" x="310" y="188"></text>
   <rect class="box" x="310" y="232" width="230" height="104" rx="14"/>
   <text class="t" x="330" y="264">Learned replay</text>
-  <text class="s" x="330" y="286">Worked twice the same way:</text>
+  <text class="s" x="330" y="286">Worked last time, no clicks:</text>
   <text class="s" x="330" y="304">replayed with no model call</text>
 
   <rect class="box" x="580" y="232" width="230" height="104" rx="14"/>
@@ -80,8 +80,8 @@
   <text class="s" x="60" y="328">your Allow (or a spoken yes)</text>
   <text class="s" x="60" y="360">Mouse into a screen corner:</text>
   <text class="s" x="60" y="378">everything stops</text>
-  <text class="s" x="60" y="410">Speaking again interrupts</text>
-  <text class="s" x="60" y="428">what's running</text>
+  <text class="s" x="60" y="410">Say "stop", or correct it</text>
+  <text class="s" x="60" y="428">("no wait, Brave") any time</text>
 
   <!-- Row 3: desktop -->
   <path class="ln" d="M425 336V386" marker-end="url(#a)"/>

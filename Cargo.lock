@@ -2083,6 +2083,7 @@ dependencies = [
  "ashpd",
  "base64",
  "dotenvy",
+ "gdk",
  "hound",
  "image",
  "pipewire",
