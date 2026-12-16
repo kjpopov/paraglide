@@ -14,12 +14,41 @@ use pw::spa;
 
 const BTN_LEFT: i32 = 0x110; // evdev
 
-/// The newest frame from the stream, tightly packed RGBA.
+/// The newest frame from the stream, as the compositor sent it (4 bytes per pixel).
 pub struct Frame {
     pub width: u32,
     pub height: u32,
-    pub rgba: Vec<u8>,
+    pub stride: usize,
+    pub bgr: bool,
+    pub raw: Vec<u8>,
+    /// When the buffer was dequeued, before any copying.
     pub at: Instant,
+}
+
+impl Frame {
+    pub fn px(&self, x: u32, y: u32) -> [u8; 3] {
+        let i = y as usize * self.stride + x as usize * 4;
+        let p = &self.raw[i..i + 3];
+        if self.bgr { [p[2], p[1], p[0]] } else { [p[0], p[1], p[2]] }
+    }
+
+    pub fn to_rgba(&self) -> Vec<u8> {
+        let mut out = Vec::with_capacity((self.width * self.height * 4) as usize);
+        for y in 0..self.height {
+            for x in 0..self.width {
+                let [r, g, b] = self.px(x, y);
+                out.extend_from_slice(&[r, g, b, 255]);
+            }
+        }
+        out
+    }
+
+    /// Does the square of `r` pixels around (cx, cy) differ from `other`?
+    pub fn differs_near(&self, other: &Frame, cx: u32, cy: u32, r: u32) -> bool {
+        let (x0, y0) = (cx.saturating_sub(r), cy.saturating_sub(r));
+        let (x1, y1) = ((cx + r).min(self.width - 1), (cy + r).min(self.height - 1));
+        (y0..=y1).any(|y| (x0..=x1).any(|x| self.px(x, y) != other.px(x, y)))
+    }
 }
 
 pub type Latest = Arc<Mutex<Option<Frame>>>;
@@ -135,6 +164,7 @@ fn run_stream(fd: OwnedFd, node: u32, latest: Latest, frames: Arc<Mutex<u64>>) -
         })
         .process(move |stream, info| {
             let Some(mut buffer) = stream.dequeue_buffer() else { return };
+            let at = Instant::now();
             let datas = buffer.datas_mut();
             let Some(d) = datas.first_mut() else { return };
             let (w, h) = (info.size().width, info.size().height);
@@ -144,18 +174,12 @@ fn run_stream(fd: OwnedFd, node: u32, latest: Latest, frames: Arc<Mutex<u64>>) -
             if w == 0 || size == 0 || stride < w as usize * 4 {
                 return;
             }
-            let bgr = matches!(info.format(), spa::param::video::VideoFormat::BGRx | spa::param::video::VideoFormat::BGRA);
-            let mut rgba = Vec::with_capacity((w * h * 4) as usize);
-            for row in bytes[..size].chunks(stride).take(h as usize) {
-                for px in row[..w as usize * 4].chunks_exact(4) {
-                    if bgr {
-                        rgba.extend_from_slice(&[px[2], px[1], px[0], 255]);
-                    } else {
-                        rgba.extend_from_slice(&[px[0], px[1], px[2], 255]);
-                    }
-                }
+            if size < stride * h as usize {
+                return;
             }
-            *latest.lock().unwrap() = Some(Frame { width: w, height: h, rgba, at: Instant::now() });
+            let bgr = matches!(info.format(), spa::param::video::VideoFormat::BGRx | spa::param::video::VideoFormat::BGRA);
+            let raw = bytes[..size].to_vec(); // one memcpy; conversion happens only when a frame is used
+            *latest.lock().unwrap() = Some(Frame { width: w, height: h, stride, bgr, raw, at });
             *frames.lock().unwrap() += 1;
         })
         .register()?;
@@ -236,30 +260,46 @@ pub async fn selftest(args: &[String]) -> Result<()> {
         move_lat[move_lat.len() * 95 / 100]
     );
 
-    // Input-to-pixels: move far, then time until a frame newer than the move arrives.
-    let t3 = Instant::now();
-    d.move_to(w / 4.0, h / 4.0).await?;
-    loop {
-        if d.latest.lock().unwrap().as_ref().is_some_and(|f| f.at > t3) {
-            break;
+    // Input-to-pixels: settle, take a reference frame, move far, and time until the
+    // pixels around the target change (the embedded cursor drawn there).
+    let scale = |d: &Desktop| d.latest.lock().unwrap().as_ref().map_or(1.0, |f| f.width as f64 / w.max(1.0));
+    let mut hits = Vec::new();
+    for (k, (tx, ty)) in [(w / 4.0, h / 4.0), (w * 0.75, h / 4.0), (w * 0.75, h * 0.75), (w / 4.0, h * 0.75), (w / 2.0, h / 2.0)].into_iter().enumerate() {
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        let reference = d.latest.lock().unwrap().take();
+        let Some(reference) = reference else { bail!("no reference frame") };
+        let s = scale(&d).max(reference.width as f64 / w.max(1.0));
+        let (px, py) = ((tx * s) as u32, (ty * s) as u32);
+        let t = Instant::now();
+        d.move_to(tx, ty).await?;
+        let seen = loop {
+            if let Some(f) = d.latest.lock().unwrap().as_ref() {
+                if f.at > t && f.differs_near(&reference, px, py, 12) {
+                    break Some(f.at.duration_since(t));
+                }
+            }
+            if t.elapsed() > Duration::from_secs(2) {
+                break None;
+            }
+            tokio::time::sleep(Duration::from_millis(1)).await;
+        };
+        println!("move {k} to logical ({tx:.0}, {ty:.0}): {}", seen.map_or("cursor NOT seen there within 2 s".into(), |l| format!("cursor seen after {l:?}")));
+        if let Some(l) = seen {
+            hits.push(l);
         }
-        if t3.elapsed() > Duration::from_secs(2) {
-            println!("no frame after the move within 2 s");
-            break;
-        }
-        tokio::time::sleep(Duration::from_millis(1)).await;
     }
-    println!("move → next frame: {:?}", t3.elapsed());
+    println!("move → cursor visible: {}/5 seen{}", hits.len(), if hits.is_empty() { String::new() } else { hits.sort(); format!(", p50 {:?}", hits[hits.len() / 2]) });
 
+    tokio::time::sleep(Duration::from_millis(200)).await;
     {
         let g = d.latest.lock().unwrap();
-        let f = g.as_ref().unwrap();
+        let f = g.as_ref().context("no frame to save")?;
         let age = f.at.elapsed();
         let out = std::path::Path::new("out");
         std::fs::create_dir_all(out)?;
-        image::save_buffer(out.join("frame.png"), &f.rgba, f.width, f.height, image::ColorType::Rgba8)?;
+        image::save_buffer(out.join("frame.png"), &f.to_rgba(), f.width, f.height, image::ColorType::Rgba8)?;
         println!(
-            "frame {}x{} physical (scale {:.2}), {:?} old, saved to poc/out/frame.png",
+            "frame {}x{} physical (scale {:.2}), {:?} old, saved to poc/out/frame.png (pointer should be at the centre)",
             f.width,
             f.height,
             f.width as f64 / w.max(1.0),
