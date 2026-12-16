@@ -57,7 +57,7 @@ pub fn main(args: Vec<String>) -> anyhow::Result<()> {
 
     // The live overlay: while the agent works the window is minimized and this small strip shows
     // what it hears and does. It never takes focus and clicks go through it.
-    let hud_size = LogicalSize::new(500.0, 96.0);
+    let (hud_size, ask_size) = (LogicalSize::new(500.0, 96.0), LogicalSize::new(500.0, 200.0));
     let hud = {
         use tao::platform::unix::WindowBuilderExtUnix;
         WindowBuilder::new()
@@ -72,11 +72,17 @@ pub fn main(args: Vec<String>) -> anyhow::Result<()> {
             .with_skip_taskbar(true)
             .build(&event_loop)?
     };
-    if let Some(m) = window.current_monitor() {
-        let (scale, area) = (m.scale_factor(), m.size());
-        let size = hud_size.to_physical::<f64>(scale);
-        hud.set_outer_position(PhysicalPosition::new(area.width as f64 - size.width - 24.0 * scale, area.height as f64 - size.height - 32.0 * scale));
-    }
+    // Bottom-right corner, with a margin; it grows upward when it asks.
+    let place = |hud: &tao::window::Window, main: &tao::window::Window, size: LogicalSize<f64>| {
+        hud.set_inner_size(size);
+        if let Some(m) = main.current_monitor() {
+            let (scale, area) = (m.scale_factor(), m.size());
+            let size = size.to_physical::<f64>(scale);
+            hud.set_outer_position(PhysicalPosition::new(area.width as f64 - size.width - 24.0 * scale, area.height as f64 - size.height - 32.0 * scale));
+        }
+    };
+    place(&hud, &window, hud_size);
+    let mut asking = false;
 
     let page = PAGE.replace("%LOGO%", LOGO_SVG);
     let ipc = |p: tao::event_loop::EventLoopProxy<Value>, who: &'static str| {
@@ -133,12 +139,17 @@ pub fn main(args: Vec<String>) -> anyhow::Result<()> {
                 let _ = hud.set_ignore_cursor_events(true); // only once it is on screen (tao needs its GDK window)
             }
             Event::UserEvent(v) => {
-                // A risky step waits for Allow/Skip: bring the window back for it.
-                if v["event"] == "ask" {
-                    hud.set_visible(false);
-                    window.set_minimized(false);
-                    window.set_focus();
-                    crate::run::WINDOW_UP.store(true, Ordering::Relaxed);
+                // A risky step waits for Allow/Skip. With the window minimized the overlay asks:
+                // it grows and takes clicks until the answer comes.
+                if v["event"] == "ask" && !crate::run::WINDOW_UP.load(Ordering::Relaxed) {
+                    asking = true;
+                    place(&hud, &window, ask_size);
+                    hud.set_visible(true);
+                    let _ = hud.set_ignore_cursor_events(false);
+                } else if asking && (v["event"] == "action" || v["event"] == "end") {
+                    asking = false;
+                    place(&hud, &window, hud_size);
+                    let _ = hud.set_ignore_cursor_events(true);
                 }
                 let e = v.to_string();
                 if main_ready {

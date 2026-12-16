@@ -447,6 +447,8 @@ struct Ctx<'a> {
     check: Option<(u64, String, tokio::task::JoinHandle<Result<(bool, Duration)>>)>,
     /// Speech heard while a request runs, already being understood, oldest first.
     ahead: Vec<Ahead>,
+    /// You ticked "don't ask again this session": risky steps run without asking until restart.
+    allow_all: bool,
 }
 
 /// An utterance heard while a request ran, understood right away so it is ready when its turn comes.
@@ -568,6 +570,12 @@ impl Ctx<'_> {
         };
         let a = answer.to_lowercase();
         let a = a.trim().trim_end_matches(['.', '!']);
+        if a == "always" {
+            println!("    allowed, and won't ask again this session");
+            self.allow_all = true;
+            self.log.event(self.req, "allow_all", json!({}));
+            return true;
+        }
         let ok = ["y", "yes", "yeah", "yep", "do it", "confirm", "go ahead"]
             .iter()
             .any(|w| a == *w || a.starts_with(&format!("{w} ")) || a.starts_with(&format!("{w},")));
@@ -595,7 +603,10 @@ impl Ctx<'_> {
         let mut confirmed = Value::Null;
         if risky {
             println!("  ! risky: {cmd:?}{}", if flagged { " (flagged by the model)" } else { "" });
-            if self.live {
+            if self.live && self.allow_all {
+                println!("    allowed: you said don't ask again this session");
+                confirmed = json!(true);
+            } else if self.live {
                 self.log.event(self.req, "ask", json!({"line": line, "cmd": format!("{cmd:?}")}));
                 let ok = self.confirm().await;
                 confirmed = json!(ok);
@@ -906,6 +917,7 @@ pub async fn run(args: &[String]) -> Result<()> {
         last: None,
         check: None,
         ahead: Vec::new(),
+        allow_all: false,
     };
     // While you talk, the newest transcript is understood in the background (one call at a time),
     // so the answer is usually ready when you stop. Commands that two understandings in a row agree

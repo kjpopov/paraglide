@@ -170,6 +170,14 @@
   .h-line span { overflow: hidden; text-overflow: ellipsis; }
   .h-line .q { font-style: italic; color: var(--text-2); }
   .h-line .ok { color: var(--ok); display: flex; }
+  body.hud.asking #hud { justify-content: flex-start; padding-top: 14px; border-left-color: var(--warn); }
+  .h-ask code { display: block; padding: 8px 10px; border-radius: 8px; background: var(--surface-2); font: 12.5px/1.4 var(--mono); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .h-ask .row { display: flex; align-items: center; gap: 8px; margin-top: 10px; }
+  .h-ask .row .btn { flex: none; width: auto; height: 34px; padding: 0 16px; font-size: 13px; }
+  .h-ask .row .btn:first-of-type { margin-left: auto; }
+  .always { display: flex; align-items: center; gap: 6px; font-size: 12.5px; color: var(--text-2); cursor: pointer; user-select: none; }
+  .always input { width: 15px; height: 15px; accent-color: var(--accent); }
+  .modal .always { margin-top: 14px; }
 
   @media (max-width: 900px) { .app { grid-template-columns: 1fr; } aside { display: none; } .ideas { grid-template-columns: 1fr; } }
   @keyframes rise { from { opacity: 0; transform: translateY(6px) } to { opacity: 1; transform: none } }
@@ -246,6 +254,7 @@
   <div class="h-top"><span class="mark" id="hMark"></span><span class="dot" id="hDot"></span><b id="hState">Listening</b><span class="h-tag" id="hTag">Real time</span>
     <span class="h-count"><b id="hTasks">0</b> <span id="hWord">tasks</span> · <b id="hTime">0.0 s</b></span></div>
   <div class="h-line" id="hLine"><span class="q">Just speak</span></div>
+  <div class="h-ask" id="hAsk" hidden></div>
 </div>
 
 <script>
@@ -308,6 +317,7 @@ window.pg = {
       case 'early': { const r = req(id); r.said = s('partial'); r.route = 'direct'; r.how = 'done'; touch(); streak.tasks++; break; }
       case 'ignored': S.reqs = S.reqs.filter((r) => r.id !== id); S.working = 0; break;
       case 'ask': S.ask = { id, line: s('line') }; break;
+      case 'allow_all': S.allowAll = true; break;
       case 'action': {
         S.ask = null;
         const failed = e.error != null || e.confirmed === false;
@@ -390,7 +400,11 @@ function sidebar() {
 function hud() {
   const [s, text] = statusOf();
   $('hState').textContent = text; $('hDot').classList.toggle('busy', s === 'working');
-  $('hTag').textContent = S.live ? 'Live · real time' : 'Dry run';
+  $('hTag').textContent = S.allowAll ? 'Auto-allow on' : S.live ? 'Live · real time' : 'Dry run';
+  document.body.classList.toggle('asking', !!S.ask);
+  $('hAsk').hidden = !S.ask;
+  const ask = S.ask ? `<code>${esc(S.ask.line)}</code><div class="row">${always}<button class="btn" id="skip">Skip</button><button class="btn primary" id="allow">Allow</button></div>` : '';
+  if (ask !== lastModal) { $('hAsk').innerHTML = ask; lastModal = ask; }
   $('hTasks').textContent = streak.tasks; $('hWord').textContent = streak.tasks === 1 ? 'task' : 'tasks';
   const end = S.working ? performance.now() : streak.last;
   $('hTime').textContent = streak.start ? ((end - streak.start) / 1000).toFixed(1) + ' s' : '0.0 s';
@@ -404,6 +418,7 @@ function hud() {
 }
 
 let lastHtml = '', lastModal = '';
+const always = '<label class="always"><input type="checkbox" id="always"> Don’t ask again this session</label>';
 function render() {
   if (window.HUD) return hud();
   sidebar();
@@ -426,7 +441,7 @@ function render() {
   const modal = S.ask ? `<div class="scrim"><div class="modal" role="alertdialog" aria-labelledby="askT"><div class="ic">${svg('shield')}</div><h2 id="askT">Allow this step?</h2>
     <p>This could send, delete or change something. Nothing happens until you allow it.</p><code>${esc(S.ask.line)}</code>
     <div class="row"><button class="btn" id="skip">Skip</button><button class="btn primary" id="allow">Allow</button></div>
-    <div class="hint">or say “yes” · Esc skips</div></div></div>` : '';
+    ${always}<div class="hint">or say “yes” · Esc skips</div></div></div>` : '';
   if (modal !== lastModal) { $('modal').innerHTML = modal; lastModal = modal; if (S.ask) $('skip').focus(); }
 }
 
@@ -435,7 +450,7 @@ document.addEventListener('click', (ev) => {
   if (t.dataset.say) send(t.dataset.say);
   if (t.dataset.win) post({ type: t.dataset.win });
   if (t.dataset.go) { const el = $('r' + t.dataset.go); if (el) { el.scrollIntoView({ block: 'center' }); el.classList.remove('flash'); void el.offsetWidth; el.classList.add('flash'); } }
-  if (t.id === 'allow') send('y');
+  if (t.id === 'allow') send($('always')?.checked ? 'always' : 'y');
   if (t.id === 'skip') send('n');
 });
 document.addEventListener('keydown', (ev) => { if (ev.key === 'Escape' && S.ask) send('n'); });
