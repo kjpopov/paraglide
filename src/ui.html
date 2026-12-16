@@ -292,6 +292,9 @@
     <div class="field"><span>Mode</span>
       <div class="seg" role="radiogroup" aria-label="Mode"><label><input type="radio" name="mode" value="dry"> Dry run</label><label><input type="radio" name="mode" value="live"> Live</label></div>
       <small>Dry run shows what it would do. Live really clicks and types; it's for this session only.</small></div>
+    <label class="field"><span>Risky steps (send, delete, pay)</span>
+      <select id="kCount"><option value="0">Always wait for my Allow</option><option value="5">Go ahead after 5 s unless I skip</option>
+        <option value="10">Go ahead after 10 s unless I skip</option><option value="30">Go ahead after 30 s unless I skip</option></select></label>
     <label class="check"><input type="checkbox" id="kSpeak"> Speak answers aloud</label>
     <label class="field"><span>Language you speak</span>
       <select id="kLang">
@@ -369,7 +372,7 @@ window.pg = {
       case 'understood': req(id).said = s('text'); break;
       case 'early': { const r = req(id); r.said = s('partial'); r.route = 'direct'; r.how = 'done'; touch(); streak.tasks++; break; }
       case 'ignored': S.reqs = S.reqs.filter((r) => r.id !== id); S.working = 0; break;
-      case 'ask': S.ask = { id, line: s('line') }; break;
+      case 'ask': S.ask = { id, line: s('line'), until: e.countdown_s ? Date.now() + e.countdown_s * 1000 : 0 }; break;
       case 'allow_all': S.allowAll = true; break;
       case 'settings': S.settings = e; showKeyState(); if (!e.has_key && !window.HUD && !S.askedKey) { S.askedKey = true; openSettings(true); } break;
       case 'settings_error': $('kState').textContent = s('error'); $('kState').className = 'bad'; if (!window.HUD) openSettings(); break;
@@ -458,7 +461,7 @@ function hud() {
   $('hTag').textContent = S.allowAll ? 'Auto-allow on' : S.live ? 'Live · real time' : 'Dry run';
   document.body.classList.toggle('asking', !!S.ask);
   $('hAsk').hidden = !S.ask;
-  const ask = S.ask ? `<code>${esc(S.ask.line)}</code><div class="row">${always}<button class="btn" id="skip">Skip</button><button class="btn primary" id="allow">Allow</button></div>` : '';
+  const ask = S.ask ? `<code>${esc(S.ask.line)}</code><div class="row">${always}<button class="btn" id="skip">Skip</button><button class="btn primary" id="allow">${allowText()}</button></div>` : '';
   if (ask !== lastModal) { $('hAsk').innerHTML = ask; lastModal = ask; }
   $('hTasks').textContent = streak.tasks; $('hWord').textContent = streak.tasks === 1 ? 'task' : 'tasks';
   const end = S.working ? performance.now() : streak.last;
@@ -493,9 +496,9 @@ function render() {
   const bars = '<div class="bars"><i></i><i></i><i></i><i></i></div>';
   $('hearing').innerHTML = S.held ? `<div class="hearing">${bars}<span class="txt">${esc(S.held)} — waiting for the rest</span></div>`
     : S.partial ? `<div class="hearing">${bars}<span class="txt">${esc(S.partial)}</span></div>` : '';
-  const modal = S.ask ? `<div class="scrim"><div class="modal" role="alertdialog" aria-labelledby="askT"><div class="ic">${svg('shield')}</div><h2 id="askT">Allow this step?</h2>
-    <p>This could send, delete or change something. Nothing happens until you allow it.</p><code>${esc(S.ask.line)}</code>
-    <div class="row"><button class="btn" id="skip">Skip</button><button class="btn primary" id="allow">Allow</button></div>
+  const modal = S.ask ? `<div class="scrim"><div class="modal" role="alertdialog" aria-labelledby="askT"><div class="ic">${svg('shield')}</div><h2 id="askT">${S.ask.until ? 'Do this step?' : 'Allow this step?'}</h2>
+    <p>${S.ask.until ? 'This could send, delete or change something. It goes ahead by itself unless you skip it.' : 'This could send, delete or change something. Nothing happens until you allow it.'}</p><code>${esc(S.ask.line)}</code>
+    <div class="row"><button class="btn" id="skip">Skip</button><button class="btn primary" id="allow">${allowText()}</button></div>
     ${always}<div class="hint">or say “yes” · Esc skips</div></div></div>` : '';
   if (modal !== lastModal) { $('modal').innerHTML = modal; lastModal = modal; if (S.ask) $('skip').focus(); }
 }
@@ -526,6 +529,14 @@ if (window.HUD) {
   $('hMark').innerHTML = document.querySelector('.brand .mark').innerHTML;
   setInterval(() => { if (S.working) hud(); }, 100);
 }
+// A countdown (Settings) shows on the Allow button: "Now · 8 s". Updated in place, not re-rendered.
+const allowText = () => S.ask && S.ask.until ? 'Now · <span class="cd"></span>' : 'Allow';
+setInterval(() => {
+  if (!S.ask || !S.ask.until) return;
+  const left = Math.max(0, Math.ceil((S.ask.until - Date.now()) / 1000)) + ' s';
+  document.querySelectorAll('.cd').forEach((el) => { if (el.textContent !== left) el.textContent = left; });
+}, 200);
+
 function showKeyState() {
   const k = $('kState'); if (!S.settings) return;
   k.className = S.settings.has_key ? 'ok' : '';
@@ -538,13 +549,14 @@ function openSettings(first) {
   document.querySelector(`input[name=mode][value=${S.live ? 'live' : 'dry'}]`).checked = true;
   $('kSpeak').checked = !!st.speak;
   $('kLang').value = st.language || 'en';
+  $('kCount').value = String(st.countdown || 0);
   showKeyState();
   $('settings').showModal();
   (first ? $('kKey') : $('setForm').querySelector('input[name=mode]:checked')).focus();
 }
 $('settings').addEventListener('close', () => {
   if ($('settings').returnValue !== 'save') return;
-  post({ type: 'settings', key: $('kKey').value.trim(), live: $('setForm').mode.value === 'live', speak: $('kSpeak').checked, language: $('kLang').value });
+  post({ type: 'settings', key: $('kKey').value.trim(), live: $('setForm').mode.value === 'live', speak: $('kSpeak').checked, language: $('kLang').value, countdown: Number($('kCount').value) });
   $('kKey').value = '';
 });
 

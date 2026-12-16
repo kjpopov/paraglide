@@ -875,8 +875,16 @@ impl Ctx<'_> {
                 println!("    allowed: you said don't ask again this session");
                 confirmed = json!(true);
             } else if self.live {
-                self.log.event(self.req, "ask", json!({"line": line, "cmd": format!("{cmd:?}")}));
-                let ok = self.confirm().await;
+                let wait = crate::settings::countdown();
+                self.log.event(self.req, "ask", json!({"line": line, "cmd": format!("{cmd:?}"), "countdown_s": wait}));
+                // With a countdown set (Settings), the step goes ahead unless you skip it in time.
+                let ok = match wait {
+                    0 => self.confirm().await,
+                    n => tokio::time::timeout(Duration::from_secs(n), self.confirm()).await.unwrap_or_else(|_| {
+                        println!("    allowed: nobody cancelled within {n} s");
+                        true
+                    }),
+                };
                 confirmed = json!(ok);
             } else {
                 println!("    dry-run: would ask before doing it");

@@ -20,6 +20,9 @@ struct Saved {
     speak: bool,
     #[serde(default)]
     language: String,
+    /// Risky steps: 0 = always wait for Allow; N = do it after N seconds unless cancelled.
+    #[serde(default)]
+    countdown: u64,
 }
 
 fn saved() -> &'static Mutex<Saved> {
@@ -44,10 +47,15 @@ pub fn language() -> String {
     env("PARAGLIDE_LANGUAGE").or_else(|| Some(saved().lock().unwrap().language.clone()).filter(|l| !l.is_empty())).unwrap_or_else(|| "en".into())
 }
 
+/// Seconds before a risky step goes ahead by itself (0: it waits for your Allow).
+pub fn countdown() -> u64 {
+    saved().lock().unwrap().countdown
+}
+
 /// The panel's view of the settings.
 pub fn snapshot() -> Value {
     json!({"event": "settings", "has_key": crate::llm::key("openrouter").is_ok(), "speak": speak(), "language": language(),
-           "live": LIVE.load(Ordering::Relaxed)})
+           "countdown": countdown(), "live": LIVE.load(Ordering::Relaxed)})
 }
 
 /// Save from the panel: `{key?, live, speak, language}`.
@@ -61,6 +69,9 @@ pub fn apply(m: &Value) {
         let mut s = saved().lock().unwrap();
         if let Some(v) = m["speak"].as_bool() {
             s.speak = v;
+        }
+        if let Some(n) = m["countdown"].as_u64() {
+            s.countdown = n.min(60);
         }
         if let Some(l) = m["language"].as_str() {
             s.language = l.trim().to_lowercase();
