@@ -476,8 +476,8 @@ done \"short summary\"   (only when the screenshot shows the request is complete
 Rules:\n\
 - Look before acting: act only on what this screenshot shows. If the app you need is not in front, open or switch to it first. \
 Never type into a terminal unless the user asked for it. Ignore the small window titled Paraglide: that is you.\n\
-- The request was spoken, and speech-to-text mishears names: if no element matches the words, pick the one that sounds closest \
-(\"model the commander\" on a page with a Model Recommender card means Model Recommender).\n\
+- The request was spoken, and speech-to-text mishears names: when no element matches a name, go by their own words and pick \
+the element on screen that sounds closest (\"open spot a fly\" with Spotify on screen means Spotify), before searching or scrolling.\n\
 - The web browser here is {browser}. To find information, type the search words (not a website address) into the browser's \
 address bar and press enter: the results page usually shows the answer. Go to a website only when the user names it.\n\
 - Write only the steps you can take on this screen. After a click that opens or changes something, stop: you will get a new screenshot.\n\
@@ -752,7 +752,8 @@ async fn agent(cx: &mut Ctx<'_>, client: &Client, spec: &Spec, said: &str, t0: I
         let done_so_far = if history.is_empty() { String::new() } else { format!("\nAlready done:\n{}", history.join("\n")) };
         cx.turns = turn as u32;
         let earlier = cx.context().map_or(String::new(), |c| format!("\nTheir earlier requests (oldest first), for what this one leaves out:\n{c}"));
-        let user = format!("Request: {said}{earlier}{done_so_far}{}", cx.memory.hints(said));
+        let words = if cx.request.is_empty() || cx.request == said { String::new() } else { format!("\nTheir own words: \"{}\"", cx.request) };
+        let user = format!("Request: {said}{words}{earlier}{done_so_far}{}", cx.memory.hints(said));
         let (tx, mut rx) = unbounded_channel();
         let t_turn = Instant::now();
         let system = system_prompt(spec.coords, w, h, &cx.browser);
@@ -880,6 +881,59 @@ async fn agent(cx: &mut Ctx<'_>, client: &Client, spec: &Spec, said: &str, t0: I
     }
     println!("  stopped: {turns} turns without done");
     Ok(("turn_limit", String::new()))
+}
+
+/// The last 4 requests before `req` in a session log, as `Ctx::context` writes them.
+fn ends_before(events: &[Value], req: u64) -> Vec<String> {
+    let ends: Vec<String> = events
+        .iter()
+        .filter(|e| e["event"] == "end" && e["req"].as_u64().is_some_and(|r| r < req))
+        .map(|e| {
+            let s = e["summary"].as_str().unwrap_or_default();
+            let steps: Vec<&str> = e["steps"].as_array().map(|a| a.iter().filter_map(Value::as_str).collect()).unwrap_or_default();
+            let outcome = if s.is_empty() { steps.join("; ") } else { s.to_string() };
+            format!("- \"{}\": {}{}", e["request"].as_str().unwrap_or_default(), e["how"].as_str().unwrap_or_default(), if outcome.is_empty() { String::new() } else { format!(" ({outcome})") })
+        })
+        .collect();
+    ends[ends.len().saturating_sub(4)..].to_vec()
+}
+
+/// `agent-replay SESSION REQ [--planner vendor:model]`: ask the screen agent again for a logged
+/// request's first turn, on its saved screenshot, with today's prompt. For checking prompt fixes.
+pub async fn agent_replay(args: &[String]) -> Result<()> {
+    let [session, req, ..] = args else { bail!("usage: agent-replay SESSION REQ [--planner vendor:model]") };
+    let req: u64 = req.parse()?;
+    let planner = args.iter().position(|a| a == "--planner").and_then(|i| args.get(i + 1)).map_or("openrouter:google/gemini-3.5-flash-lite", String::as_str);
+    let dir = state_dir().join("logs").join(session);
+    let events: Vec<Value> = std::fs::read_to_string(dir.join("events.jsonl"))?.lines().filter_map(|l| serde_json::from_str(l).ok()).collect();
+    let at = |ev: &str| events.iter().find(|e| e["req"] == req && e["event"] == ev);
+    let goal = at("understood")
+        .and_then(|e| e["reply"].as_str())
+        .and_then(|r| crate::understand::parse(r).cmds.into_iter().find_map(|(c, _)| if let Cmd::Look(g) = c { Some(g) } else { None }));
+    // --understand: ask the understanding model again (today's prompt) instead of using the logged goal.
+    let goal = if args.iter().any(|a| a == "--understand") {
+        let heard = at("heard").and_then(|e| e["text"].as_str()).unwrap_or_default().to_string();
+        let ctx = (!ends_before(&events, req).is_empty()).then(|| ends_before(&events, req).join("\n"));
+        let u = crate::understand::understand(Client::new()?, heard, default_browser().map_or("unknown".into(), |(_, n)| n), ctx).await?;
+        println!("understood: {}", u.raw.replace('\n', " / "));
+        u.cmds.into_iter().find_map(|(c, _)| if let Cmd::Look(g) = c { Some(g) } else { None })
+    } else {
+        goal
+    };
+    let said = goal.or_else(|| at("heard").and_then(|e| e["text"].as_str()).map(str::to_string)).context("no such request in that session")?;
+    let earlier = ends_before(&events, req).join("\n");
+    let earlier = if earlier.is_empty() { earlier } else { format!("\nTheir earlier requests (oldest first), for what this one leaves out:\n{earlier}") };
+    let jpeg = std::fs::read(dir.join(format!("{req:03}-turn1.jpg"))).context("no screenshot for that request (only screen-agent requests have one)")?;
+    let img = image::load_from_memory(&jpeg)?;
+    let spec = Spec::parse(planner)?;
+    let browser = default_browser().map_or("unknown".into(), |(_, name)| name);
+    let heard = at("heard").and_then(|e| e["text"].as_str()).unwrap_or_default();
+    let words = if heard.is_empty() || heard == said { String::new() } else { format!("\nTheir own words: \"{heard}\"") };
+    let user = format!("Request: {said}{words}{earlier}");
+    println!("{user}\n---");
+    let reply = Client::new()?.chat(&spec, &system_prompt(spec.coords, img.width(), img.height(), &browser), &user, Some(&jpeg)).await?;
+    println!("{}\n({} ms)", reply.text.trim(), reply.latency.as_millis());
+    Ok(())
 }
 
 pub async fn run(args: &[String]) -> Result<()> {

@@ -1,6 +1,6 @@
 [package]
 name = "paraglide"
-version = "0.1.0"
+version = "0.1.1"
 edition = "2024"
 description = "Talk to your computer and it does it: a fast, open-source voice agent for the desktop"
 license = "MIT OR Apache-2.0"

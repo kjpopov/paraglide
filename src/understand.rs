@@ -39,7 +39,8 @@ Rules:\n\
 - Websites get their real URL: \"artificial analysis\" -> open \"https://artificialanalysis.ai\".\n\
 - Searches and URLs open in the browser by themselves: don't open the browser first.\n\
 - Their words come from speech-to-text, which mishears names: read them by how they sound (\"your code\", \"VS Gold\",\n\
-  \"vscore\" -> VS Code).\n\
+  \"vscore\" -> VS Code). A name you can't place goes into the look goal as heard, marked as possibly misheard, so the\n\
+  screen can settle it: \"click on spot a fly\" -> look \"click the item whose name sounds like 'spot a fly' (may be misheard)\"\n\
 - Use their recent requests for what this one leaves out, and write those details into look goals in\n\
   full: after flights to Delhi, \"book on Chrome\" -> open \"chrome\" / look \"book a flight to Delhi on Skyscanner\".\n\
 - Searching inside a site (the one they're on, or one they name): open the site's search URL when\n\

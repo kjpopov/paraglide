@@ -38,6 +38,7 @@ async fn main() -> Result<()> {
         Some("latency") => latency::run(&args[1..]).await,
         Some("run") => run::run(&args[1..]).await,
         Some("stats") => memory::stats(),
+        Some("agent-replay") => run::agent_replay(&args[1..]).await,
         Some("routing") => routing::run(&args[1..]).await,
         Some("understand-bench") => understand::bench(&args[1..]).await,
         Some("verify-bench") => verify::bench(&args[1..]).await,
