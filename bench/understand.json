@@ -374,5 +374,29 @@
   "want": {
    "look_has": "friday"
   }
+ },
+ {
+  "said": "how do I change my wallpaper",
+  "want": {
+   "kind": "show"
+  }
+ },
+ {
+  "said": "Where's the settings button in this app?",
+  "want": {
+   "kind": "show"
+  }
+ },
+ {
+  "said": "show me how to turn on dark mode",
+  "want": {
+   "kind": "show"
+  }
+ },
+ {
+  "said": "change my wallpaper to something blue",
+  "want": {
+   "kind": "look"
+  }
  }
 ]

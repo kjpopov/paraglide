@@ -8,6 +8,7 @@
   #c.done { --dot: #22C55E; }
   #c.error { --dot: #EF4444; animation: shake .4s; }
   #c.gone { opacity: 0; }
+  #c.guide #ring { animation: ring 1.4s ease-out infinite; }
   #c.thinking #tag i { animation: pulse 1s ease-in-out infinite; }
   #c.thinking #arrow { animation: breathe 1.2s ease-in-out infinite; }
   @keyframes pulse { 50% { opacity: .25; transform: scale(.7); } }
@@ -23,7 +24,7 @@
   .press #arrow { transform: scale(.82); }
   .press #ring { animation: ring .45s ease-out; }
   @keyframes ring { from { opacity: .9; transform: scale(.3); } to { opacity: 0; transform: scale(1.4); } }
-  @media (prefers-reduced-motion: reduce) { #arrow { transition: none; } .press #ring, #c.thinking #arrow, #c.thinking #tag i, #c.error { animation: none; } }
+  @media (prefers-reduced-motion: reduce) { #arrow { transition: none; } .press #ring, #c.thinking #arrow, #c.thinking #tag i, #c.error, #c.guide #ring { animation: none; } }
 </style></head>
 <body>
 <div id="c">
@@ -41,6 +42,7 @@
     c.className = s;
     if (label) document.getElementById('t').textContent = label;
     if (s === 'done' || s === 'error') fade = setTimeout(() => c.classList.add('gone'), 1400);
+    if (s === 'guide') fade = setTimeout(() => c.classList.add('gone'), 10000); // time to follow it
   }
   function at(label, click) {
     state('working', label || 'Paraglide');

@@ -21,6 +21,8 @@ type \"text\"          type into whatever is focused\n\
 scroll down N | scroll up N   (N mouse-wheel steps, 1-10; \"a bit\" is 3)\n\
 look \"goal\"          anything that needs to see the screen: clicking, reading, choosing, filling in,\n\
                      several steps inside a page or app. The goal restates the request clearly.\n\
+show \"goal\"          they ask how to do something or where something is (\"how do I...\", \"where is...\",\n\
+                     \"show me how to...\"): you point at it on screen and explain, and do nothing yourself.\n\
 \n\
 Or one word alone:\n\
 wait      they stopped mid-sentence (\"search for...\", \"I want you to\", \"and go to...\")\n\
@@ -176,6 +178,8 @@ fn check(u: &Understood, want: &Value) -> bool {
         "ignore"
     } else if u.cmds.iter().any(|(c, _)| matches!(c, Cmd::Look(_))) {
         "look"
+    } else if u.cmds.iter().any(|(c, _)| matches!(c, Cmd::Show(_))) {
+        "show"
     } else {
         "do"
     };

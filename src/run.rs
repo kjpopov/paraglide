@@ -62,6 +62,10 @@ pub(crate) enum Cmd {
     Search(String),
     /// Needs the screen: run the screenshot agent on this goal.
     Look(String),
+    /// Guide mode: show them how (point at things, explain), never act.
+    Show(String),
+    /// Guide mode: point at an element with a label, without clicking.
+    Point { x: f64, y: f64, label: String },
 }
 
 /// Text between the first pair of double quotes, if any.
@@ -71,9 +75,14 @@ fn quoted(s: &str) -> Option<String> {
     Some(s[a + 1..a + 1 + b].to_string())
 }
 
-/// Strip the leading command word and any quotes: `type "hi"` / `type hi` -> `hi`.
+/// Strip the leading command word and the quotes around the rest: `type "hi"` / `type hi` -> `hi`.
+/// Quotes inside stay: `done Click "Log in" to sign in` keeps the whole sentence.
 fn rest(line: &str) -> String {
-    quoted(line).unwrap_or_else(|| line.split_once(' ').map_or("", |(_, r)| r).trim().to_string())
+    let r = line.split_once(' ').map_or("", |(_, r)| r).trim();
+    match r.strip_prefix('"').and_then(|r| r.strip_suffix('"')) {
+        Some(inner) if !inner.contains('"') => inner.to_string(),
+        _ => r.to_string(),
+    }
 }
 
 fn scroll_steps(words: &[&str]) -> Option<i32> {
@@ -117,6 +126,13 @@ pub(crate) fn parse_line(line: &str) -> Option<(Cmd, bool)> {
         "done" => Cmd::Done(rest(line)),
         "search" => Cmd::Search(rest(line)),
         "look" => Cmd::Look(rest(line)),
+        "show" => Cmd::Show(rest(line)),
+        "point" => {
+            let label = quoted(line).unwrap_or_default();
+            let n: Vec<f64> = line.split('"').next().unwrap_or(line).split_whitespace().filter_map(|w| w.parse().ok()).collect();
+            let [x, y] = n[..] else { return None };
+            Cmd::Point { x, y, label }
+        }
         _ => return None,
     };
     Some((cmd, risky))
@@ -531,7 +547,7 @@ fn screen_point(d: &Desktop, coords: Coords, size: (u32, u32), (x, y): (f64, f64
 /// In the window, Paraglide's own pointer glides to the spot it is about to click (about 0.2 s,
 /// easing out), so you can follow what it does.
 // ponytail: single monitor; desktop coordinates are taken as the window system's.
-async fn glide(x: f64, y: f64, label: &str) {
+async fn glide_to(x: f64, y: f64, label: &str, click: bool) {
     static AT: std::sync::Mutex<Option<(f64, f64)>> = std::sync::Mutex::new(None);
     if UI.get().is_none() {
         return;
@@ -540,7 +556,7 @@ async fn glide(x: f64, y: f64, label: &str) {
     const FRAMES: u32 = 13;
     for i in 1..=FRAMES {
         let t = 1.0 - (1.0 - i as f64 / FRAMES as f64).powi(3);
-        ui_send(json!({"event": "__cursor", "x": from.0 + (x - from.0) * t, "y": from.1 + (y - from.1) * t, "label": label, "click": i == FRAMES}));
+        ui_send(json!({"event": "__cursor", "x": from.0 + (x - from.0) * t, "y": from.1 + (y - from.1) * t, "label": label, "click": click && i == FRAMES}));
         tokio::time::sleep(std::time::Duration::from_millis(16)).await;
     }
 }
@@ -604,6 +620,22 @@ fn screenshot(d: &Desktop) -> Result<(Vec<u8>, u32, u32)> {
     Ok((jpeg, sw, sh))
 }
 
+/// Guide mode: point and explain, never act.
+fn guide_prompt(coords: Coords, w: u32, h: u32) -> String {
+    let space = match coords {
+        Coords::Pixels => format!("X Y are pixel coordinates in the {w}x{h} screenshot, origin top-left"),
+        Coords::Norm1000 => "X Y are on a 0-1000 grid: 0 0 is the top-left corner, 1000 1000 the bottom-right".into(),
+    };
+    format!(
+        "You show the user how to do something on their computer. You never click or type: you point, and they do it. \
+You get their question and a screenshot of their screen now. Reply with exactly these two lines and nothing else:\n\
+point X Y \"label\"   (the one element they should use first; label = its visible text or name; {space})\n\
+done \"how to do it\"   (one or two short, plain sentences, starting from the element you point at)\n\
+If what they need isn't on screen, point at where to start (a menu, a settings button, the search box) and say what comes \
+after. Ignore Paraglide's dark bar at the top of the screen and its orange pointer."
+    )
+}
+
 fn system_prompt(coords: Coords, w: u32, h: u32, browser: &str) -> String {
     let space = match coords {
         Coords::Pixels => format!("X Y are pixel coordinates in the {w}x{h} screenshot, origin top-left"),
@@ -662,6 +694,8 @@ struct Ctx<'a> {
     recent: VecDeque<String>,
     /// The last scroll (wheel steps, down positive) and when, for "again" / "a little more".
     last_scroll: Option<(i32, Instant)>,
+    /// Showing them how (guide mode): only pointing and explaining, never acting.
+    guide: bool,
     /// A background check of the last "done": (episode id, request, Jev's answer).
     check: Option<(u64, String, tokio::task::JoinHandle<Result<(bool, Duration)>>)>,
     /// Speech heard while a request runs, already being understood, oldest first.
@@ -830,6 +864,10 @@ impl Ctx<'_> {
     }
 
     async fn act(&mut self, line: &str, cmd: &Cmd, flagged: bool, coords: Coords, size: (u32, u32), t0: Instant) -> Result<bool> {
+        if self.guide && !matches!(cmd, Cmd::Point { .. } | Cmd::Done(_)) {
+            println!("    guide mode: shows, never acts: skipped {cmd:?}");
+            return Ok(false);
+        }
         let risky = is_risky(cmd, flagged) || sends_message(&self.request, cmd);
         let mut confirmed = Value::Null;
         if risky {
@@ -871,15 +909,19 @@ impl Ctx<'_> {
         match cmd {
             Cmd::Click { x, y, label, how } => {
                 let (px, py) = screen_point(d, coords, size, (*x, *y));
-                glide(px, py, label).await;
+                glide_to(px, py, label, true).await;
                 d.click(px, py, *how).await?;
             }
             Cmd::Drag { from, to } => {
                 let (from, to) = (screen_point(d, coords, size, *from), screen_point(d, coords, size, *to));
-                glide(from.0, from.1, "Drag").await;
+                glide_to(from.0, from.1, "Drag", true).await;
                 d.drag(from, to).await?;
             }
             Cmd::Wait(ms) => tokio::time::sleep(Duration::from_millis(*ms)).await,
+            Cmd::Point { x, y, label } => {
+                let (px, py) = screen_point(d, coords, size, (*x, *y));
+                glide_to(px, py, label, false).await;
+            }
             Cmd::Type(t) => d.type_text(t).await?,
             Cmd::Press(k) => d.press(&keysyms(k).with_context(|| format!("unknown key {k}"))?).await?,
             Cmd::Scroll(n) => d.scroll(*n).await?,
@@ -887,7 +929,7 @@ impl Ctx<'_> {
                 launch(&open_target(what).with_context(|| format!("no app or website called {what:?}"))?)?;
             }
             Cmd::Search(q) => launch(&Target::Url(google_url(q)))?,
-            Cmd::Done(_) | Cmd::Look(_) => {}
+            Cmd::Done(_) | Cmd::Look(_) | Cmd::Show(_) => {}
         }
         Ok(())
     }
@@ -916,7 +958,7 @@ async fn agent(cx: &mut Ctx<'_>, client: &Client, spec: &Spec, said: &str, t0: I
         let user = format!("Request: {said}{words}{earlier}{done_so_far}{}", cx.memory.hints(said));
         let (tx, mut rx) = unbounded_channel();
         let t_turn = Instant::now();
-        let system = system_prompt(spec.coords, w, h, &cx.browser);
+        let system = if cx.guide { guide_prompt(spec.coords, w, h) } else { system_prompt(spec.coords, w, h, &cx.browser) };
         let stream = client.chat_stream(spec, &system, &user, Some(&jpeg), Some(tx));
         let exec = async {
             let (mut n, mut summary, mut stopped, mut interrupted, mut this_turn) = (0, None, false, false, Vec::new());
@@ -1089,9 +1131,15 @@ pub async fn agent_replay(args: &[String]) -> Result<()> {
     let browser = default_browser().map_or("unknown".into(), |(_, name)| name);
     let heard = at("heard").and_then(|e| e["text"].as_str()).unwrap_or_default();
     let words = if heard.is_empty() || heard == said { String::new() } else { format!("\nTheir own words: \"{heard}\"") };
-    let user = format!("Request: {said}{words}{earlier}");
+    // --show "question": guide mode on this screenshot instead.
+    let show = args.iter().position(|a| a == "--show").and_then(|i| args.get(i + 1));
+    let user = match show {
+        Some(q) => format!("Request: {q}"),
+        None => format!("Request: {said}{words}{earlier}"),
+    };
     println!("{user}\n---");
-    let reply = Client::new()?.chat(&spec, &system_prompt(spec.coords, img.width(), img.height(), &browser), &user, Some(&jpeg)).await?;
+    let system = if show.is_some() { guide_prompt(spec.coords, img.width(), img.height()) } else { system_prompt(spec.coords, img.width(), img.height(), &browser) };
+    let reply = Client::new()?.chat(&spec, &system, &user, Some(&jpeg)).await?;
     println!("{}\n({} ms)", reply.text.trim(), reply.latency.as_millis());
     Ok(())
 }
@@ -1201,6 +1249,7 @@ pub async fn run(args: &[String]) -> Result<()> {
         request: String::new(),
         recent: VecDeque::new(),
         last_scroll: None,
+        guide: false,
         check: None,
         ahead: Vec::new(),
         allow_all: false,
@@ -1381,8 +1430,9 @@ pub async fn run(args: &[String]) -> Result<()> {
 async fn run_cmds(cx: &mut Ctx<'_>, client: &Client, spec: &Spec, cmds: Vec<(Cmd, bool)>, t0: Instant) -> (bool, (&'static str, String)) {
     let n = cmds.len();
     for (i, (cmd, flagged)) in cmds.into_iter().enumerate() {
-        if let Cmd::Look(goal) = &cmd {
-            println!("  screenshot agent: {goal:?}");
+        if let Cmd::Look(goal) | Cmd::Show(goal) = &cmd {
+            cx.guide = matches!(cmd, Cmd::Show(_));
+            println!("  screenshot agent{}: {goal:?}", if cx.guide { " (guide: shows, never acts)" } else { "" });
             let r = agent(cx, client, spec, goal, t0).await.unwrap_or_else(|e| {
                 println!("  error: {e:#}");
                 cx.log.event(cx.req, "error", json!({"error": format!("{e:#}")}));
@@ -1430,6 +1480,8 @@ fn step_line(cmd: &Cmd) -> String {
         Cmd::Open(o) => format!("open \"{o}\""),
         Cmd::Search(q) => format!("search \"{q}\""),
         Cmd::Look(g) => format!("look \"{g}\""),
+        Cmd::Show(g) => format!("show \"{g}\""),
+        Cmd::Point { x, y, label } => format!("point {x} {y} \"{label}\""),
         Cmd::Done(d) => format!("done \"{d}\""),
     }
 }
@@ -1520,7 +1572,8 @@ async fn handle(cx: &mut Ctx<'_>, client: &Client, spec: &Spec, said: &str, unde
     } else {
         println!("  understood -> {}   (+{})", u.cmds.iter().map(|(c, _)| format!("{c:?}")).collect::<Vec<_>>().join(" / "), ms(t0.elapsed()));
         let (looked, r) = run_cmds(cx, client, spec, u.cmds, t0).await;
-        (if looked { "agent" } else { "direct" }, r)
+        let guided = std::mem::take(&mut cx.guide);
+        (if guided { "guide" } else if looked { "agent" } else { "direct" }, r)
     };
     println!("  total {}", ms(t0.elapsed()));
     let total_ms = t0.elapsed().as_millis() as u64;
@@ -1569,6 +1622,15 @@ mod tests {
         assert_eq!(parse_line("scroll up 3"), Some((Cmd::Scroll(-3), false)));
         assert_eq!(parse_line("done \"searched\""), Some((Cmd::Done("searched".into()), false)));
         assert_eq!(parse_line("I will now click"), None);
+    }
+
+    #[test]
+    fn rest_keeps_whole_answers() {
+        assert_eq!(rest("type \"hi there\""), "hi there");
+        assert_eq!(rest("type hi"), "hi");
+        assert_eq!(rest("done Click \"Model Recommender\" at the bottom."), "Click \"Model Recommender\" at the bottom.");
+        assert_eq!(rest("done \"Log in\" to open the login page."), "\"Log in\" to open the login page.");
+        assert_eq!(rest("open \"Brave\" "), "Brave");
     }
 
     #[test]

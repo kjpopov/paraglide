@@ -362,7 +362,7 @@ function statusOf() {
 }
 
 function card(r) {
-  const badge = { direct: ['direct', 'Instant'], learned: ['learned', 'Learned'], agent: ['agent', 'Agent'] }[r.route];
+  const badge = { direct: ['direct', 'Instant'], instant: ['direct', 'No model'], learned: ['learned', 'Learned'], agent: ['agent', 'Agent'], guide: ['agent', 'Guide'] }[r.route];
   const steps = r.steps.map((st) => `<li class="${st.failed ? 'fail' : ''}"><span class="ic">${svg(st.verb)}</span><span>${esc(st.label)}</span><span class="arg">${esc(st.arg)}</span></li>`).join('');
   let foot;
   if (!r.how) foot = `<div class="foot"><span class="spin" aria-hidden="true"></span>Working…</div>`;
@@ -401,7 +401,7 @@ function sidebar() {
   const times = ended.map((r) => r.ms).filter(Boolean).sort((a, b) => a - b);
   $('sReq').textContent = S.reqs.length; $('sDone').textContent = done.length;
   $('sTime').textContent = times.length ? (times[times.length >> 1] / 1000).toFixed(1) + ' s' : '–';
-  $('sInstant').textContent = ended.length ? Math.round(100 * ended.filter((r) => r.route === 'direct' || r.route === 'learned').length / ended.length) + '%' : '–';
+  $('sInstant').textContent = ended.length ? Math.round(100 * ended.filter((r) => ['direct', 'instant', 'learned'].includes(r.route)).length / ended.length) + '%' : '–';
   const hist = [...S.reqs].reverse().map((r) => {
     const icon = !r.how ? `<span class="run">${svg('spark')}</span>` : (r.how === 'done' || r.how === 'dry_run') ? `<span class="ok">${svg('done')}</span>` : `<span class="bad">${svg('x')}</span>`;
     return `<li><button data-go="${r.id}">${icon}<span class="label">${esc(r.said || '…')}</span></button></li>`;

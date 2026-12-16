@@ -165,7 +165,7 @@ impl Memory {
         // Clicks depend on where things were on screen; risky steps always go through a model and a yes.
         let safe = last.steps.iter().all(|s| {
             let l = s.to_lowercase();
-            !l.starts_with("click") && !l.starts_with("look") && !l.ends_with("risky")
+            !l.starts_with("click") && !l.starts_with("look") && !l.starts_with("show") && !l.starts_with("point") && !l.ends_with("risky")
         });
         (wins >= 1 && safe).then(|| last.steps.clone())
     }

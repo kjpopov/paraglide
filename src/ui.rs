@@ -195,6 +195,8 @@ pub fn main(args: Vec<String>) -> anyhow::Result<()> {
                         Some("end") => {
                             cursor_shown = false;
                             Some(match v["how"].as_str() {
+                                // Showing them how: keep pointing (its label stays) for a while.
+                                Some("done") if v["route"] == "guide" => ("guide", ""),
                                 Some("done") => ("done", "Done"),
                                 Some("kill_switch") => ("error", "Stopped: you took over"),
                                 Some("interrupted") => ("error", "Stopped"),
