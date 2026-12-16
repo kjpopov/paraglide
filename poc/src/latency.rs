@@ -77,6 +77,49 @@ fn endpoint(clip: &Clip, silence_ms: f64) -> Result<(Option<f64>, Duration)> {
     Ok((None, compute / (clip.audio.len() / CHUNK).max(1) as u32))
 }
 
+/// Split one long take into voice/cmdNN.wav: speech runs found by Silero, joined across pauses
+/// shorter than 800 ms. Each clip keeps 300 ms before the speech and up to 1.5 s of real room
+/// audio after it. The number of runs must match voice/transcripts.tsv.
+pub fn split(args: &[String]) -> Result<()> {
+    let path = args.first().map(String::as_str).unwrap_or("voice/take.wav");
+    let audio: Vec<i16> = hound::WavReader::open(path)?.into_samples::<i16>().collect::<Result<_, _>>()?;
+    let mut vad = SileroVad::new().map_err(|e| anyhow::anyhow!("{e:?}"))?;
+    let mut runs: Vec<(usize, usize)> = Vec::new(); // sample ranges of speech
+    for (k, chunk) in audio.chunks_exact(CHUNK).enumerate() {
+        let f: Vec<f32> = chunk.iter().map(|s| *s as f32 / 32768.0).collect();
+        if vad.forward_chunk(&f).map_err(|e| anyhow::anyhow!("{e:?}"))? <= 0.5 {
+            continue;
+        }
+        let (a, b) = (k * CHUNK, (k + 1) * CHUNK);
+        match runs.last_mut() {
+            Some(r) if a - r.1 < RATE * 8 / 10 => r.1 = b,
+            _ => runs.push((a, b)),
+        }
+    }
+    runs.retain(|(a, b)| b - a >= RATE / 5); // drop clicks and breaths under 200 ms
+    let tsv = std::fs::read_to_string("voice/transcripts.tsv")?;
+    let names: Vec<&str> = tsv.lines().filter_map(|l| l.split('\t').next()).collect();
+    for (i, (a, b)) in runs.iter().enumerate() {
+        println!("  speech {:>2}: {:6.2}-{:6.2} s", i + 1, *a as f64 / RATE as f64, *b as f64 / RATE as f64);
+    }
+    anyhow::ensure!(
+        runs.len() == names.len(),
+        "found {} spoken commands, expected {}. Check the take (voice/take.wav) and record again",
+        runs.len(),
+        names.len()
+    );
+    let spec = hound::WavSpec { channels: 1, sample_rate: RATE as u32, bits_per_sample: 16, sample_format: hound::SampleFormat::Int };
+    for (i, ((a, b), name)) in runs.iter().zip(&names).enumerate() {
+        let next = runs.get(i + 1).map_or(audio.len(), |r| r.0);
+        let (from, to) = (a.saturating_sub(RATE * 3 / 10), (b + RATE * 3 / 2).min(next.saturating_sub(RATE / 10)).max(*b));
+        let mut w = hound::WavWriter::create(Path::new("voice").join(name), spec)?;
+        audio[from..to].iter().try_for_each(|s| w.write_sample(*s))?;
+        w.finalize()?;
+    }
+    println!("Wrote {} clips to poc/voice/. Next: cargo run --release -- latency", names.len());
+    Ok(())
+}
+
 fn wav_bytes(audio: &[f32]) -> Result<Vec<u8>> {
     let mut cur = std::io::Cursor::new(Vec::new());
     let spec = hound::WavSpec { channels: 1, sample_rate: RATE as u32, bits_per_sample: 16, sample_format: hound::SampleFormat::Int };
