@@ -1,0 +1,10 @@
+{"bbox":[445.0,360.0,437.0,61.0],"hit":false,"image":"screenspot/pc_f344a1f6-cbf8-4115-9c9b-a9dfd00fbfe7.png","instruction":"open keyboard preferences","ms":1818,"point":[755.0,333.0],"reply":"click 755 333"}
+{"bbox":[568.0,256.0,82.0,51.0],"hit":false,"image":"screenspot/pc_04d51f86-b324-4eb6-82f5-c8cd6cb3e79c.png","instruction":"chech visibility","ms":1152,"point":[553.0,187.0],"reply":"click 553 187"}
+{"bbox":[0.0,26.0,64.0,65.0],"hit":true,"image":"screenspot/pc_5165f0b8-ea19-448e-bcfc-66de25666bb9.png","instruction":"open the menu","ms":1090,"point":[40.0,62.0],"reply":"click 40 62"}
+{"bbox":[502.0,794.0,423.0,41.0],"hit":false,"image":"screenspot/pc_772a850b-eb35-4efb-9767-ef0eadeb70f0.png","instruction":"jump to the spot that's clicked","ms":1524,"point":[867.75,911.1375],"reply":"click 780 819"}
+{"bbox":[204.0,205.0,86.0,84.0],"hit":false,"image":"screenspot/pc_8834317b-7d08-40f1-9036-40743aba5d70.png","instruction":"open local disk E","ms":930,"point":[528.0,297.0],"reply":"click 528 297"}
+{"bbox":[2279.0,397.0,267.0,31.0],"hit":false,"image":"screenspot/pc_js1st2.png","instruction":"click to restart the computer","ms":1125,"point":[2062.0,244.0],"reply":"click 1031 122"}
+{"bbox":[0.0,0.0,79.0,84.0],"hit":true,"image":"screenspot/pc_f9867d85-5680-44ac-9bea-23acf5c9cc71.png","instruction":"open the recycle bin","ms":1094,"point":[43.0,55.0],"reply":"click 43 55"}
+{"bbox":[520.0,349.0,184.0,50.0],"hit":false,"image":"screenspot/pc_45480159-6b1b-4528-9109-dab1905c62b7.png","instruction":"check file colors","ms":1401,"point":[1262.8078125,84.46875],"reply":"click 897 60"}
+{"bbox":[0.0,459.0,260.0,41.0],"hit":false,"image":"screenspot/pc_c00e575a-fa2d-47c7-83cc-9f4e99f15720.png","instruction":"restart the computer","ms":1098,"point":[432.0,414.0],"reply":"click 432 414"}
+{"bbox":[792.0,13.0,156.0,65.0],"hit":true,"image":"screenspot/pc_17904586-d58c-4f1d-8c1e-6a6697353b14.png","instruction":"sign in","ms":1217,"point":[808.0,59.0],"reply":"click 808 59"}
