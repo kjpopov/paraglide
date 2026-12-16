@@ -168,6 +168,8 @@ pub(crate) fn ms(d: Duration) -> f64 {
 
 pub(crate) struct Local {
     ctx: whisper_rs::WhisperContext,
+    /// Words to bias recognition towards (Whisper's initial prompt), e.g. product names.
+    pub(crate) prompt: Option<String>,
 }
 
 impl Local {
@@ -175,7 +177,7 @@ impl Local {
         let t = Instant::now();
         let ctx = whisper_rs::WhisperContext::new_with_params(&format!("models/ggml-{model}.bin"), Default::default())
             .with_context(|| format!("poc/models/ggml-{model}.bin"))?;
-        Ok((Self { ctx }, t.elapsed()))
+        Ok((Self { ctx, prompt: None }, t.elapsed()))
     }
 
     pub(crate) fn transcribe(&self, audio: &[f32]) -> Result<(String, Duration)> {
@@ -185,6 +187,9 @@ impl Local {
         p.set_language(Some("en"));
         p.set_n_threads(6);
         p.set_no_context(true);
+        if let Some(prompt) = &self.prompt {
+            p.set_initial_prompt(prompt);
+        }
         p.set_single_segment(true);
         p.set_print_progress(false);
         p.set_print_realtime(false);

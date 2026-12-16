@@ -93,8 +93,34 @@ fn parse_line(line: &str) -> Option<(Cmd, bool)> {
     Some((cmd, risky))
 }
 
-/// Simple requests that need no model: open X, scroll up/down [N], type X, press KEY[+KEY].
+/// "search for X", "google X", "look up X", also after "open the browser and ...": a Google
+/// results page, which usually shows the answer without visiting any site.
+fn search_url(said: &str) -> Option<String> {
+    let s = said.trim().trim_end_matches(['.', '!', '?', ',']).to_lowercase();
+    let leads = ["open the browser and ", "open the web browser and ", "open browser and ", "open google and ", "go to google and "];
+    let s = leads.iter().find_map(|l| s.strip_prefix(l)).unwrap_or(&s);
+    let ways = ["search the web for ", "search google for ", "search for ", "google for ", "look up ", "search ", "google "];
+    let q = ways.iter().find_map(|w| s.strip_prefix(w))?;
+    let q = [" on google", " in the browser", " on the web", " online"].iter().fold(q, |q, t| q.strip_suffix(t).unwrap_or(q)).trim();
+    if q.is_empty() {
+        return None;
+    }
+    let enc: String = q
+        .bytes()
+        .map(|b| match b {
+            b'a'..=b'z' | b'0'..=b'9' | b'-' | b'.' | b'_' => (b as char).to_string(),
+            b' ' => "+".into(),
+            _ => format!("%{b:02X}"),
+        })
+        .collect();
+    Some(format!("https://www.google.com/search?q={enc}"))
+}
+
+/// Simple requests that need no model: search, open X, scroll up/down [N], type X, press KEY[+KEY].
 fn fast_path(said: &str) -> Option<Cmd> {
+    if let Some(url) = search_url(said) {
+        return Some(Cmd::Open(url));
+    }
     let said = said.trim().trim_end_matches(['.', '!', '?', ',']).trim();
     let said = said.strip_prefix("please ").or(said.strip_prefix("Please ")).unwrap_or(said);
     let lower = said.to_lowercase();
@@ -120,44 +146,65 @@ enum Target {
     App(String), // desktop file id for gtk-launch
 }
 
-/// "github dot com" / "youtube.com" -> a URL; otherwise an installed app whose name matches.
+/// Installed apps as (desktop file id, lowercase name), read once.
+fn apps() -> &'static [(String, String)] {
+    static APPS: std::sync::OnceLock<Vec<(String, String)>> = std::sync::OnceLock::new();
+    APPS.get_or_init(|| {
+        let home = std::env::var("HOME").unwrap_or_default();
+        let dirs = [
+            format!("{home}/.local/share/applications"),
+            format!("{home}/.local/share/flatpak/exports/share/applications"),
+            "/var/lib/flatpak/exports/share/applications".into(),
+            "/usr/share/applications".into(),
+        ];
+        let mut out = Vec::new();
+        for dir in &dirs {
+            let Ok(entries) = std::fs::read_dir(dir) else { continue };
+            for p in entries.flatten().map(|e| e.path()) {
+                if p.extension().is_none_or(|x| x != "desktop") {
+                    continue;
+                }
+                let Ok(body) = std::fs::read_to_string(&p) else { continue };
+                if body.contains("\nNoDisplay=true") {
+                    continue;
+                }
+                let (Some(name), Some(id)) = (body.lines().find_map(|l| l.strip_prefix("Name=")), p.file_stem()) else { continue };
+                out.push((id.to_string_lossy().to_string(), name.to_lowercase()));
+            }
+        }
+        out
+    })
+}
+
+/// The default web browser as (desktop file id, name), from xdg-settings.
+fn default_browser() -> Option<(String, String)> {
+    let out = Command::new("xdg-settings").args(["get", "default-web-browser"]).output().ok()?;
+    let id = String::from_utf8_lossy(&out.stdout).trim().trim_end_matches(".desktop").to_string();
+    apps().iter().find(|(i, _)| *i == id).cloned()
+}
+
+/// "github dot com" / "youtube.com" -> a URL; "browser" -> the default browser; otherwise an
+/// installed app whose name or id matches (a partial name match picks the shortest name).
 fn open_target(what: &str) -> Option<Target> {
     let w = what.trim().to_lowercase().replace(" dot ", ".");
     if w.starts_with("http") || (!w.contains(' ') && w.contains('.')) {
         return Some(Target::Url(if w.starts_with("http") { w } else { format!("https://{w}") }));
     }
-    let home = std::env::var("HOME").unwrap_or_default();
-    let dirs = [
-        format!("{home}/.local/share/applications"),
-        format!("{home}/.local/share/flatpak/exports/share/applications"),
-        "/var/lib/flatpak/exports/share/applications".into(),
-        "/usr/share/applications".into(),
-    ];
-    let mut partial = None;
-    for dir in &dirs {
-        let Ok(entries) = std::fs::read_dir(dir) else { continue };
-        for e in entries.flatten() {
-            let p = e.path();
-            if p.extension().is_none_or(|x| x != "desktop") {
-                continue;
-            }
-            let Ok(body) = std::fs::read_to_string(&p) else { continue };
-            if body.contains("\nNoDisplay=true") {
-                continue;
-            }
-            let Some(name) = body.lines().find_map(|l| l.strip_prefix("Name=")) else { continue };
-            let name = name.to_lowercase();
-            let id = p.file_stem()?.to_string_lossy().to_string();
-            let id_l = id.to_lowercase();
-            if name == w || id_l == w || id_l.ends_with(&format!(".{w}")) {
-                return Some(Target::App(id));
-            }
-            if partial.is_none() && name.split_whitespace().any(|n| n == w) {
-                partial = Some(Target::App(id));
-            }
-        }
+    let w = w.strip_prefix("the ").unwrap_or(&w);
+    if matches!(w, "browser" | "web browser" | "internet" | "a browser") {
+        return default_browser().map(|(id, _)| Target::App(id));
     }
-    partial
+    if let Some((id, _)) = apps().iter().find(|(id, name)| {
+        let id = id.to_lowercase();
+        name == w || id == w || id.ends_with(&format!(".{w}"))
+    }) {
+        return Some(Target::App(id.clone()));
+    }
+    apps()
+        .iter()
+        .filter(|(_, name)| name.split_whitespace().any(|n| n == w))
+        .min_by_key(|(_, name)| name.len())
+        .map(|(id, _)| Target::App(id.clone()))
 }
 
 /// Keyword list, plus the model's own RISKY flag.
@@ -175,6 +222,8 @@ enum Event {
     Typed(String),
     /// One utterance cut out by the VAD. `ended` is when the speech stopped (before the silence wait).
     Spoken { audio: Vec<f32>, ended: Instant },
+    /// An utterance already transcribed while another request was running (it interrupts it).
+    Heard { text: String, raw: String, audio: Vec<f32>, ended: Instant, stt: Duration },
 }
 
 /// Always-open mic: pw-record -> Silero VAD in 32 ms chunks -> one `Event::Spoken` per utterance.
@@ -301,7 +350,7 @@ fn screenshot(d: &Desktop) -> Result<(Vec<u8>, u32, u32)> {
     Ok((jpeg, sw, sh))
 }
 
-fn system_prompt(coords: Coords, w: u32, h: u32) -> String {
+fn system_prompt(coords: Coords, w: u32, h: u32, browser: &str) -> String {
     let space = match coords {
         Coords::Pixels => format!("X Y are pixel coordinates in the {w}x{h} screenshot, origin top-left"),
         Coords::Norm1000 => "X Y are on a 0-1000 grid: 0 0 is the top-left corner, 1000 1000 the bottom-right".into(),
@@ -315,9 +364,15 @@ press KEY           (a key or combo: enter, tab, escape, ctrl+l, alt+left, super
 scroll down N | scroll up N\n\
 open \"App name or website\"\n\
 done \"short summary\"   (only when the screenshot shows the request is complete)\n\
-Write only the steps you can take on this screen. After a click that opens or changes something, stop: \
-you will get a new screenshot. End a line with RISKY if it sends, deletes, buys, posts or cannot be undone. \
-Never type passwords."
+Rules:\n\
+- Look before acting: act only on what this screenshot shows. If the app you need is not in front, open or switch to it first. \
+Never type into a terminal unless the user asked for it.\n\
+- The web browser here is {browser}. To find information, type the search words (not a website address) into the browser's \
+address bar and press enter: the results page usually shows the answer. Go to a website only when the user names it.\n\
+- Write only the steps you can take on this screen. After a click that opens or changes something, stop: you will get a new screenshot.\n\
+- If \"Already done\" or the screen shows the request is complete, reply done. If the user asked a question, put the answer in done. \
+Do not repeat steps that did not work; try another way.\n\
+- End a line with RISKY if it sends, deletes, buys, posts, runs a terminal command or cannot be undone. Never type passwords."
     )
 }
 
@@ -328,6 +383,9 @@ struct Ctx<'a> {
     stt: &'a Local,
     log: &'a Log,
     req: u32,
+    browser: String,
+    /// A request that arrived while another was running; it runs next.
+    pending: Option<Event>,
 }
 
 impl Ctx<'_> {
@@ -335,8 +393,31 @@ impl Ctx<'_> {
     fn hear(&self, audio: &[f32]) -> Result<(String, String, Duration)> {
         let (raw, dt) = self.stt.transcribe(audio)?;
         let norm = raw.to_lowercase().trim_matches(|c: char| !c.is_alphanumeric()).to_string();
-        let kept = if norm.is_empty() || HALLUCINATIONS.contains(&norm.as_str()) { String::new() } else { raw.clone() };
-        Ok((kept, raw, dt))
+        // Noise and one-word fragments ("34.", "Breathe.") are not requests, unless it's a fast-path command.
+        let noise = norm.is_empty() || HALLUCINATIONS.contains(&norm.as_str()) || (norm.split_whitespace().count() < 2 && fast_path(&raw).is_none());
+        Ok((if noise { String::new() } else { raw.clone() }, raw, dt))
+    }
+
+    /// New speech (not noise) or typing while a request runs replaces that request.
+    fn interrupted_by(&mut self, event: Event) -> bool {
+        match event {
+            Event::Spoken { audio, ended } => match self.hear(&audio) {
+                Ok((text, raw, stt)) if !text.is_empty() => {
+                    self.pending = Some(Event::Heard { text, raw, audio, ended, stt });
+                    true
+                }
+                Ok((_, raw, _)) => {
+                    self.log.event(self.req, "ignored_noise", json!({"raw": raw}));
+                    false
+                }
+                Err(_) => false,
+            },
+            Event::Typed(t) if t.trim().is_empty() => false,
+            other => {
+                self.pending = Some(other);
+                true
+            }
+        }
     }
 
     /// Wait for a yes: typed y/yes, or spoken yes/yeah/do it/go ahead.
@@ -345,6 +426,7 @@ impl Ctx<'_> {
         let answer = match self.events.recv().await {
             Some(Event::Typed(t)) => t,
             Some(Event::Spoken { audio, .. }) => self.hear(&audio).map(|h| h.0).unwrap_or_default(),
+            Some(Event::Heard { text, .. }) => text,
             None => String::new(),
         };
         let a = answer.to_lowercase();
@@ -422,6 +504,7 @@ fn ms(d: Duration) -> String {
 /// The screenshot agent. Returns how it ended (for the log) and the model's summary if any.
 async fn agent(cx: &mut Ctx<'_>, client: &Client, spec: &Spec, said: &str, t0: Instant) -> Result<(&'static str, String)> {
     let mut history: Vec<String> = Vec::new();
+    let mut last_turn: Vec<String> = Vec::new();
     let turns = if cx.live { MAX_TURNS } else { 1 };
     for turn in 1..=turns {
         if t0.elapsed() > MAX_TIME {
@@ -434,11 +517,31 @@ async fn agent(cx: &mut Ctx<'_>, client: &Client, spec: &Spec, said: &str, t0: I
         let user = format!("Request: {said}{done_so_far}");
         let (tx, mut rx) = unbounded_channel();
         let t_turn = Instant::now();
-        let system = system_prompt(spec.coords, w, h);
+        let system = system_prompt(spec.coords, w, h, &cx.browser);
         let stream = client.chat_stream(spec, &system, &user, Some(&jpeg), Some(tx));
         let exec = async {
-            let (mut n, mut summary, mut stopped) = (0, None, false);
-            while let Some(line) = rx.recv().await {
+            let (mut n, mut summary, mut stopped, mut interrupted, mut this_turn) = (0, None, false, false, Vec::new());
+            enum Next {
+                Line(String),
+                Event(Event),
+                End,
+            }
+            loop {
+                let next = tokio::select! {
+                    l = rx.recv() => l.map_or(Next::End, Next::Line),
+                    Some(ev) = cx.events.recv() => Next::Event(ev),
+                };
+                let line = match next {
+                    Next::End => break,
+                    Next::Event(ev) => {
+                        if cx.interrupted_by(ev) {
+                            interrupted = true;
+                            break;
+                        }
+                        continue;
+                    }
+                    Next::Line(l) => l,
+                };
                 let line = line.trim().to_string();
                 if line.is_empty() {
                     continue;
@@ -461,6 +564,7 @@ async fn agent(cx: &mut Ctx<'_>, client: &Client, spec: &Spec, said: &str, t0: I
                     break;
                 }
                 println!("  turn {turn} -> {line}   (+{})", ms(t0.elapsed()));
+                this_turn.push(line.clone());
                 match cx.act(&line, &cmd, flagged, spec.coords, (w, h), t0).await {
                     Ok(true) => history.push(line),
                     Ok(false) => {}
@@ -468,9 +572,9 @@ async fn agent(cx: &mut Ctx<'_>, client: &Client, spec: &Spec, said: &str, t0: I
                 }
                 n += 1;
             }
-            (n, summary, stopped)
+            (n, summary, stopped, interrupted, this_turn)
         };
-        let (streamed, (n, summary, stopped)) = tokio::join!(stream, exec);
+        let (streamed, (n, summary, stopped, interrupted, this_turn)) = tokio::join!(stream, exec);
         let s = streamed?;
         println!("  turn {turn}: planner first line {} · reply {}", ms(s.first_line), ms(t_turn.elapsed()));
         cx.log.event(
@@ -484,6 +588,10 @@ async fn agent(cx: &mut Ctx<'_>, client: &Client, spec: &Spec, said: &str, t0: I
             println!("  STOPPED: mouse in a screen corner");
             return Ok(("kill_switch", String::new()));
         }
+        if interrupted {
+            println!("  interrupted by a new request");
+            return Ok(("interrupted", String::new()));
+        }
         if let Some(s) = summary {
             return Ok(("done", s));
         }
@@ -493,12 +601,31 @@ async fn agent(cx: &mut Ctx<'_>, client: &Client, spec: &Spec, said: &str, t0: I
         if n == 0 {
             return Ok(("no_commands", String::new()));
         }
-        // Let the screen react before the next screenshot; the corner still stops us.
-        for _ in 0..8 {
-            tokio::time::sleep(Duration::from_millis(100)).await;
+        if this_turn == last_turn {
+            println!("  stopped: the same steps again, they are not working");
+            return Ok(("repeating", String::new()));
+        }
+        last_turn = this_turn;
+        // Let the screen react: wait until frames stop coming for 400 ms (pages load at their own
+        // pace), at most 3 s. The corner and new requests still stop us.
+        let (t, mut frames, mut still) = (Instant::now(), *cx.d.frames.lock().unwrap(), Instant::now());
+        while t.elapsed() < Duration::from_secs(3) {
+            tokio::time::sleep(Duration::from_millis(50)).await;
             if cx.d.in_corner() {
                 println!("  STOPPED: mouse in a screen corner");
                 return Ok(("kill_switch", String::new()));
+            }
+            if let Ok(ev) = cx.events.try_recv() {
+                if cx.interrupted_by(ev) {
+                    println!("  interrupted by a new request");
+                    return Ok(("interrupted", String::new()));
+                }
+            }
+            let f = *cx.d.frames.lock().unwrap();
+            if f != frames {
+                (frames, still) = (f, Instant::now());
+            } else if t.elapsed() >= Duration::from_millis(300) && still.elapsed() >= Duration::from_millis(400) {
+                break;
             }
         }
     }
@@ -530,7 +657,10 @@ pub async fn run(args: &[String]) -> Result<()> {
 
     whisper_rs::install_logging_hooks(); // keep whisper.cpp's logs out of the terminal
     anyhow::ensure!(Path::new(&format!("models/ggml-{whisper}.bin")).exists(), "missing poc/models/ggml-{whisper}.bin");
-    let (stt, t) = Local::load(&whisper)?;
+    let (mut stt, t) = Local::load(&whisper)?;
+    // Names Whisper otherwise mishears ("DeepSeq", "deep-sick"), and a warm-up so the first request isn't slow.
+    stt.prompt = Some("Open Chrome. Search for the latest DeepSeek model. Go to GitHub dot com. Open Brave. Scroll down. Press enter.".into());
+    stt.transcribe(&vec![0.0; RATE])?;
     println!("speech-to-text: local whisper {whisper} ({}), loaded in {}", if cfg!(feature = "gpu") { "GPU" } else { "CPU" }, ms(t));
     let d = Desktop::open(CursorMode::METADATA).await.context("portal session (approve the GNOME dialog the first time)")?;
     d.wait_frame(Duration::from_secs(5)).await?;
@@ -569,10 +699,25 @@ pub async fn run(args: &[String]) -> Result<()> {
         if live { "LIVE: commands really run" } else { "DRY-RUN: nothing is clicked (add --live to act)" }
     );
 
-    let mut cx = Ctx { d: &d, live, events: &mut events, stt: &stt, log: &log, req: 0 };
+    let browser = default_browser().map_or("unknown".into(), |(_, name)| name);
+    println!("default browser: {browser}");
+    let mut cx = Ctx { d: &d, live, events: &mut events, stt: &stt, log: &log, req: 0, browser, pending: None };
     loop {
         println!("\nlistening: just speak, or type a command (q quits)");
-        let Some(event) = cx.events.recv().await else { break };
+        let event = match cx.pending.take() {
+            Some(e) => e,
+            None => match cx.events.recv().await {
+                Some(e) => e,
+                None => break,
+            },
+        };
+        let event = match event {
+            Event::Spoken { audio, ended } => {
+                let (text, raw, stt) = cx.hear(&audio)?;
+                Event::Heard { text, raw, audio, ended, stt }
+            }
+            e => e,
+        };
         let (said, t0) = match event {
             Event::Typed(line) => {
                 let line = line.trim().to_string();
@@ -586,10 +731,10 @@ pub async fn run(args: &[String]) -> Result<()> {
                 log.event(cx.req, "typed", json!({"text": line}));
                 (line, Instant::now())
             }
-            Event::Spoken { audio, ended } => {
+            Event::Spoken { .. } => unreachable!("transcribed above"),
+            Event::Heard { text: heard, raw, audio, ended, stt: dt } => {
                 cx.req += 1;
-                let waited = ended.elapsed();
-                let (heard, raw, dt) = cx.hear(&audio)?;
+                let waited = ended.elapsed().saturating_sub(dt);
                 let wav = log.save(format!("{:03}.wav", cx.req), &wav_bytes(&audio)?);
                 log.event(
                     cx.req,
@@ -653,6 +798,8 @@ mod tests {
         assert_eq!(fast_path("Press Enter."), Some(Cmd::Press("enter".into())));
         assert_eq!(fast_path("open github dot com"), Some(Cmd::Open("github dot com".into())));
         assert_eq!(fast_path("press the big button"), None);
+        assert_eq!(fast_path("Search for the latest DeepSeek model."), Some(Cmd::Open("https://www.google.com/search?q=the+latest+deepseek+model".into())));
+        assert_eq!(fast_path("open the browser and search for c++ news"), Some(Cmd::Open("https://www.google.com/search?q=c%2B%2B+news".into())));
         assert!(matches!(open_target("google-chrome"), Some(Target::App(_))) || open_target("google chrome").is_none());
         assert_eq!(fast_path("click the search box"), None);
     }
