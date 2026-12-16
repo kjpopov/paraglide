@@ -1,0 +1,3 @@
+{"bbox":[445.0,360.0,437.0,61.0],"hit":false,"image":"screenspot/pc_f344a1f6-cbf8-4115-9c9b-a9dfd00fbfe7.png","instruction":"open keyboard preferences","ms":429,"point":[664.118,228.916],"reply":"click 533 302"}
+{"bbox":[568.0,256.0,82.0,51.0],"hit":false,"image":"screenspot/pc_04d51f86-b324-4eb6-82f5-c8cd6cb3e79c.png","instruction":"chech visibility","ms":365,"point":[628.8000000000001,147.42000000000002],"reply":"click 655 273"}
+{"bbox":[0.0,26.0,64.0,65.0],"hit":true,"image":"screenspot/pc_5165f0b8-ea19-448e-bcfc-66de25666bb9.png","instruction":"open the menu","ms":253,"point":[40.32,33.48],"reply":"click 42 62"}

@@ -2,6 +2,7 @@
 //! numbers for poc/RESULTS.md, not to be shipped.
 
 mod accuracy;
+mod latency;
 mod llm;
 mod portal;
 
@@ -15,12 +16,13 @@ async fn main() -> Result<()> {
     match args.first().map(String::as_str) {
         Some("portal") => portal::selftest(&args[1..]).await,
         Some("accuracy") => accuracy::run(&args[1..]).await,
+        Some("latency") => latency::run(&args[1..]).await,
         Some("models") => {
             for id in llm::Client::new()?.models(args.get(1).map_or("groq", String::as_str)).await? {
                 println!("{id}");
             }
             Ok(())
         }
-        _ => bail!("usage: paraglide-poc portal [--click X Y] | accuracy vendor:model ... | models vendor"),
+        _ => bail!("usage: paraglide-poc portal [--click X Y] | accuracy vendor:model ... | latency [--stt a,b] [--planner a,b] [--endpoint MS] | models vendor"),
     }
 }

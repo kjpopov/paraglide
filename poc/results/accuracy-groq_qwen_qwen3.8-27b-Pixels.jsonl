@@ -41,3 +41,10 @@
 {"bbox":[308.0,203.0,81.0,84.0],"hit":true,"image":"screenspot/pc_4392332d-683f-4746-bbb2-e9287d9cdae0.png","instruction":"set the second photo as wallpaper","ms":353,"point":[372.0,247.0],"reply":"click 372 247"}
 {"bbox":[328.0,1.0,75.0,66.0],"hit":true,"image":"screenspot/pc_e5c3f9ae-de8d-4457-8bdc-7c0aba699f38.png","instruction":"select input method","ms":379,"point":[369.0,22.0],"reply":"click 369 22"}
 {"bbox":[1880.0,10.0,81.0,84.0],"hit":false,"image":"screenspot/pc_6d0b3e39-872b-48ec-b894-0490106eb629.png","instruction":"share this page","ms":1766,"point":[1496.875,37.5],"reply":"click 958 24"}
+{"bbox":[172.0,15.0,70.0,75.0],"hit":false,"image":"screenspot/pc_6d0b3e39-872b-48ec-b894-0490106eb629.png","instruction":"back to previous page","ms":810,"point":[35.9375,31.25],"reply":"click 23 20"}
+{"bbox":[879.0,797.0,212.0,223.0],"hit":false,"image":"screenspot/pc_3f805781-f2fe-45dc-8bc5-e62d12f1c359.png","instruction":"add a sunburst chart","ms":507,"point":[768.1640625,780.1875],"reply":"click 575 584"}
+{"bbox":[1054.0,211.0,156.0,81.0],"hit":false,"image":"screenspot/pc_8be15b4a-65cc-4e89-94a2-3b6b571f41e2.png","instruction":"get the bear markdown notes app","ms":1078,"point":[441.7453125,184.190625],"reply":"click 283 118"}
+{"bbox":[185.0,1132.0,122.0,112.0],"hit":false,"image":"screenspot/pc_c69e46cd-d2a9-4dbf-8d0a-4532b750a691.png","instruction":"start record","ms":601,"point":[195.52031250000002,928.4140625],"reply":"click 159 755"}
+{"bbox":[299.0,175.0,182.0,34.0],"hit":true,"image":"screenspot/pc_80ab83db-da70-4a1d-b10e-a438a59b2197.png","instruction":"Adjust screen timeout","ms":245,"point":[407.0,199.0],"reply":"click 407 199"}
+{"bbox":[912.0,8.0,43.0,43.0],"hit":false,"image":"screenspot/pc_155fc26b-cddb-4a03-b636-322a45c054e6.png","instruction":"open settings","ms":356,"point":[968.0,31.0],"reply":"click 968 31"}
+{"bbox":[1.0,30.0,41.0,39.0],"hit":true,"image":"screenspot/pc_a8b0f843-7aaf-4369-ac2b-a121f1ccb024.png","instruction":"open settings","ms":416,"point":[28.0,54.0],"reply":"click 28 54"}

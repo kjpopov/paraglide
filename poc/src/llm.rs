@@ -83,6 +83,11 @@ pub struct Client {
     http: reqwest::Client,
 }
 
+pub struct Streamed {
+    pub first_token: Duration,
+    pub first_line: Duration,
+}
+
 pub struct Reply {
     pub text: String,
     pub latency: Duration,
@@ -99,8 +104,7 @@ impl Client {
         Ok(Self { http })
     }
 
-    /// One non-streaming chat call with an optional JPEG.
-    pub async fn chat(&self, spec: &Spec, system: &str, user: &str, jpeg: Option<&[u8]>) -> Result<Reply> {
+    fn body(spec: &Spec, system: &str, user: &str, jpeg: Option<&[u8]>, max_tokens: u32, stream: bool) -> Value {
         use base64::Engine;
         let mut content = vec![json!({"type": "text", "text": user})];
         if let Some(j) = jpeg {
@@ -110,7 +114,8 @@ impl Client {
         let mut body = json!({
             "model": spec.model,
             "temperature": 0,
-            "max_tokens": 256,
+            "max_tokens": max_tokens,
+            "stream": stream,
             "messages": [
                 {"role": "system", "content": system},
                 {"role": "user", "content": content},
@@ -125,42 +130,93 @@ impl Client {
             "openrouter" => body["reasoning"] = json!({"enabled": false}),
             _ => {}
         }
-        let key = key(&spec.vendor)?;
-        // Retry rate limits and overloads; only the successful attempt is timed.
+        body
+    }
+
+    /// POST with retries on 429/5xx. Returns the successful response and when its attempt started.
+    async fn post(&self, vendor: &str, path: &str, req: impl Fn(reqwest::RequestBuilder) -> reqwest::RequestBuilder) -> Result<(reqwest::Response, Instant)> {
+        let key = key(vendor)?;
         let mut attempt = 0;
-        let (v, latency) = loop {
+        loop {
             let t = Instant::now();
-            let resp = self
-                .http
-                .post(format!("{}/chat/completions", base_url(&spec.vendor)?))
-                .bearer_auth(&key)
-                .json(&body)
-                .send()
-                .await?;
+            let resp = req(self.http.post(format!("{}/{path}", base_url(vendor)?)).bearer_auth(&key)).send().await?;
             let status = resp.status();
+            if status.is_success() {
+                return Ok((resp, t));
+            }
             let wait = resp
                 .headers()
                 .get("retry-after")
                 .and_then(|h| h.to_str().ok()?.parse::<f64>().ok())
                 .unwrap_or(2f64.powi(attempt + 1));
             let v: Value = resp.json().await.unwrap_or(Value::Null);
-            let latency = t.elapsed();
-            if status.is_success() {
-                break (v, latency);
-            }
             if (status.as_u16() == 429 || status.is_server_error()) && attempt < 6 {
                 attempt += 1;
                 tokio::time::sleep(Duration::from_secs_f64(wait.min(60.0))).await;
                 continue;
             }
-            bail!("{status}: {}", v["error"]["message"].as_str().unwrap_or("error"));
-        };
+            bail!("{status}: {}", v["error"]["message"].as_str().or(v["error"].as_str()).unwrap_or("error"));
+        }
+    }
+
+    /// One non-streaming chat call with an optional JPEG; only the successful attempt is timed.
+    pub async fn chat(&self, spec: &Spec, system: &str, user: &str, jpeg: Option<&[u8]>) -> Result<Reply> {
+        let body = Self::body(spec, system, user, jpeg, 256, false);
+        let (resp, t) = self.post(&spec.vendor, "chat/completions", |r| r.json(&body)).await?;
+        let v: Value = resp.json().await?;
+        let latency = t.elapsed();
         Ok(Reply {
             text: v["choices"][0]["message"]["content"].as_str().unwrap_or_default().to_string(),
             latency,
             tokens_in: v["usage"]["prompt_tokens"].as_u64().unwrap_or(0),
             tokens_out: v["usage"]["completion_tokens"].as_u64().unwrap_or(0),
         })
+    }
+
+    /// Streaming chat: time to first token and to the first complete line.
+    pub async fn chat_stream(&self, spec: &Spec, system: &str, user: &str, jpeg: Option<&[u8]>) -> Result<Streamed> {
+        let body = Self::body(spec, system, user, jpeg, 256, true);
+        let (mut resp, t) = self.post(&spec.vendor, "chat/completions", |r| r.json(&body)).await?;
+        let (mut buf, mut text) = (String::new(), String::new());
+        let (mut first_token, mut first_line) = (None, None);
+        while let Some(chunk) = resp.chunk().await? {
+            buf.push_str(&String::from_utf8_lossy(&chunk));
+            while let Some(nl) = buf.find('\n') {
+                let line: String = buf.drain(..=nl).collect();
+                let Some(data) = line.trim().strip_prefix("data:") else { continue };
+                let Ok(v) = serde_json::from_str::<Value>(data.trim()) else { continue };
+                if let Some(d) = v["choices"][0]["delta"]["content"].as_str() {
+                    if !d.is_empty() && first_token.is_none() {
+                        first_token = Some(t.elapsed());
+                    }
+                    text.push_str(d);
+                    if first_line.is_none() && text.trim_start().contains('\n') {
+                        first_line = Some(t.elapsed());
+                    }
+                }
+            }
+        }
+        let total = t.elapsed();
+        Ok(Streamed { first_token: first_token.unwrap_or(total), first_line: first_line.unwrap_or(total) })
+    }
+
+    /// Speech to text through an OpenAI-compatible /audio/transcriptions endpoint.
+    pub async fn transcribe(&self, vendor: &str, model: &str, wav: Vec<u8>) -> Result<(String, Duration)> {
+        let (resp, t) = self
+            .post(vendor, "audio/transcriptions", |r| {
+                let part = reqwest::multipart::Part::bytes(wav.clone()).file_name("audio.wav").mime_str("audio/wav").unwrap();
+                r.multipart(
+                    reqwest::multipart::Form::new()
+                        .part("file", part)
+                        .text("model", model.to_string())
+                        .text("language", "en")
+                        .text("temperature", "0")
+                        .text("response_format", "json"),
+                )
+            })
+            .await?;
+        let v: Value = resp.json().await?;
+        Ok((v["text"].as_str().unwrap_or_default().trim().to_string(), t.elapsed()))
     }
 
     /// Model ids the vendor lists (to pick candidates).
