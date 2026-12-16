@@ -35,9 +35,9 @@ Unpack one, then in that folder:
 
 1. Download the speech model into `models/`:
    [ggml-small.bin](https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-small.bin) (466 MB).
-2. Copy `.env.example` to `.env` and fill in your [OpenRouter](https://openrouter.ai) key.
-3. Run `paraglide` (or `paraglide.exe`): the window opens in dry run. `paraglide ui --live`
-   really clicks and types.
+2. Set your OpenRouter API key (see [Your API key](#your-api-key) below).
+3. Run `paraglide` (or `paraglide.exe`) from that folder: the window opens in dry run.
+   `paraglide ui --live` really clicks and types.
 
 - **Linux** (GNOME on Wayland) needs PipeWire, WebKitGTK 4.1 and a Vulkan GPU driver.
   Built on Ubuntu 24.04.
@@ -45,6 +45,49 @@ Unpack one, then in that folder:
   and keys through SendInput, the default microphone), but it hasn't been tried on a real
   Windows desktop yet. It needs a GPU driver with Vulkan (any current NVIDIA, AMD or Intel
   driver) and the WebView2 runtime (part of Windows 11). Reports welcome.
+
+## Your API key
+
+Paraglide needs one key: an [OpenRouter](https://openrouter.ai) API key (openrouter.ai →
+Keys). Understanding what you said, the screen agent and the done-check all go through
+OpenRouter. Paraglide never ships with a key, and yours never goes into git, a release or a
+log: it's read when the app starts and sent only to OpenRouter.
+
+Set it in any one of these ways:
+
+**A `.env` file (simplest).** In the Paraglide folder, copy `.env.example` to `.env` and fill
+in the one line:
+
+```
+OPENROUTER_API_KEY=sk-or-v1-...
+```
+
+Then start Paraglide from that folder: `./paraglide` on Linux, or double-click `paraglide.exe`
+on Windows (it starts in its own folder). Paraglide looks for `.env` in the folder it's started
+from and the folders above it, and for `models/` in the folder it's started from. Started from
+anywhere else (for example a shortcut), it won't find them.
+
+**An environment variable.** Set it once, for every folder:
+
+```sh
+export OPENROUTER_API_KEY=sk-or-v1-...          # Linux: add it to ~/.bashrc to keep it
+```
+
+```bat
+setx OPENROUTER_API_KEY "sk-or-v1-..."          :: Windows: then open a new terminal
+```
+
+**The keyring (Linux).** Keeps the key out of plain-text files: this asks for the key and
+stores it in the GNOME keyring.
+
+```sh
+secret-tool store --label='Paraglide openrouter' service paraglide provider openrouter
+```
+
+An environment variable wins over `.env`, and `.env` over the keyring. Other providers (Groq,
+Cerebras, Gemini) are optional and set the same way with their own names (`GROQ_API_KEY`, ...).
+Set a spending limit on the key at OpenRouter: Paraglide makes about one small model call per
+request, and screen tasks send screenshots.
 
 ## Build from source (Linux, GNOME on Wayland)
 
