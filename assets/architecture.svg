@@ -1,0 +1,108 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1150 620" width="1150" height="620" font-family="-apple-system, 'Segoe UI', Inter, Helvetica, Arial, sans-serif">
+  <defs>
+    <marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0 0 10 5 0 10z" fill="#565A75"/>
+    </marker>
+    <marker id="o" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0 0 10 5 0 10z" fill="#E85D04"/>
+    </marker>
+    <style>
+      .box { fill: #fff; stroke: #E4E7EF; stroke-width: 1.5; }
+      .key { fill: #FFF1E7; stroke: #FFD3B3; stroke-width: 1.5; }
+      .soft { fill: #F1F3F8; stroke: #E4E7EF; stroke-width: 1.5; }
+      .t { font-size: 15px; font-weight: 700; fill: #12142B; }
+      .s { font-size: 12.5px; fill: #565A75; }
+      .m { font-size: 12px; font-weight: 700; fill: #E85D04; }
+      .lane { font-size: 11px; font-weight: 700; letter-spacing: .08em; fill: #8A8EA6; }
+      .ln { stroke: #565A75; stroke-width: 1.6; fill: none; }
+      .lo { stroke: #E85D04; stroke-width: 1.6; fill: none; stroke-dasharray: 5 4; }
+    </style>
+  </defs>
+  <rect width="1150" height="620" fill="#F7F8FB"/>
+
+  <!-- Row 1: hearing -->
+  <text class="lane" x="40" y="44">1 · HEAR AND UNDERSTAND (LOCAL + ONE FAST MODEL CALL)</text>
+  <rect class="box" x="40" y="60" width="230" height="96" rx="14"/>
+  <text class="t" x="60" y="92">You speak</text>
+  <text class="s" x="60" y="114">Mic always on, or type</text>
+  <text class="s" x="60" y="134">in the app window</text>
+
+  <rect class="box" x="310" y="60" width="230" height="96" rx="14"/>
+  <text class="t" x="330" y="92">Voice detection</text>
+  <text class="s" x="330" y="114">Silero VAD, on device</text>
+  <text class="m" x="330" y="136">300 ms of silence ends it</text>
+
+  <rect class="box" x="580" y="60" width="230" height="96" rx="14"/>
+  <text class="t" x="600" y="92">Speech-to-text</text>
+  <text class="s" x="600" y="114">Whisper small, local GPU</text>
+  <text class="m" x="600" y="136">~130 ms</text>
+
+  <rect class="key" x="850" y="60" width="230" height="96" rx="14"/>
+  <text class="t" x="870" y="92">Understand</text>
+  <text class="s" x="870" y="114">Qwen 3.8 27B on Cerebras</text>
+  <text class="m" x="870" y="136">~0.7 s · starts while you talk</text>
+
+  <path class="ln" d="M270 108H306" marker-end="url(#a)"/>
+  <path class="ln" d="M540 108H576" marker-end="url(#a)"/>
+  <path class="ln" d="M810 108H846" marker-end="url(#a)"/>
+  <text class="s" x="40" y="186">Partial transcripts every 0.5 s are understood while you're</text>
+  <text class="s" x="40" y="204">still talking, so the commands are often ready when you stop.</text>
+
+  <!-- Fan-out -->
+  <path class="ln" d="M965 156V196H425V228" marker-end="url(#a)"/>
+  <path class="ln" d="M695 196V228" marker-end="url(#a)"/>
+  <path class="ln" d="M965 196V228" marker-end="url(#a)"/>
+
+  <!-- Row 2: routes -->
+  <text class="lane" x="310" y="188"></text>
+  <rect class="box" x="310" y="232" width="230" height="104" rx="14"/>
+  <text class="t" x="330" y="264">Learned replay</text>
+  <text class="s" x="330" y="286">Worked twice the same way:</text>
+  <text class="s" x="330" y="304">replayed with no model call</text>
+
+  <rect class="box" x="580" y="232" width="230" height="104" rx="14"/>
+  <text class="t" x="600" y="264">Instant commands</text>
+  <text class="s" x="600" y="286">search · open · press · type</text>
+  <text class="s" x="600" y="304">· scroll, no screenshot</text>
+  <text class="m" x="600" y="324">~1 s after you stop</text>
+
+  <rect class="box" x="850" y="232" width="230" height="104" rx="14"/>
+  <text class="t" x="870" y="264">Screen agent</text>
+  <text class="s" x="870" y="286">Screenshot → Gemini 3.5</text>
+  <text class="s" x="870" y="304">Flash-Lite → act → repeat</text>
+  <text class="m" x="870" y="324">when it needs to see</text>
+
+  <!-- Safety -->
+  <rect class="soft" x="40" y="232" width="230" height="226" rx="14"/>
+  <text class="t" x="60" y="264">Safety, always on</text>
+  <text class="s" x="60" y="292">Sending, deleting, paying and</text>
+  <text class="s" x="60" y="310">closing unsaved work wait for</text>
+  <text class="s" x="60" y="328">your Allow (or a spoken yes)</text>
+  <text class="s" x="60" y="360">Mouse into a screen corner:</text>
+  <text class="s" x="60" y="378">everything stops</text>
+  <text class="s" x="60" y="410">Speaking again interrupts</text>
+  <text class="s" x="60" y="428">what's running</text>
+
+  <!-- Row 3: desktop -->
+  <path class="ln" d="M425 336V386" marker-end="url(#a)"/>
+  <path class="ln" d="M695 336V386" marker-end="url(#a)"/>
+  <path class="ln" d="M950 336V386" marker-end="url(#a)"/>
+  <path class="ln" d="M995 386V340" marker-end="url(#a)"/>
+  <text class="s" x="1003" y="368">screen</text>
+  <rect class="box" x="310" y="390" width="770" height="68" rx="14"/>
+  <text class="t" x="330" y="420">Your desktop</text>
+  <text class="s" x="330" y="442">Input through xdg-desktop-portal (RemoteDesktop) · screen frames over PipeWire (ScreenCast) · Linux first</text>
+
+  <!-- Row 4: learn -->
+  <text class="lane" x="310" y="494">2 · CHECK AND LEARN (EVERY LIVE REQUEST)</text>
+  <path class="ln" d="M695 458V508" marker-end="url(#a)"/>
+  <rect class="key" x="310" y="512" width="770" height="76" rx="14"/>
+  <text class="t" x="330" y="542">Check and learn</text>
+  <text class="s" x="330" y="564">Jev checks the final screen in the background · each request scored (+1 done, −1 failed or rephrased)</text>
+  <text class="s" x="330" y="580">· saved to memory.jsonl on your machine</text>
+
+  <!-- Feedback loop -->
+  <path class="lo" d="M310 550H290V284H306" marker-end="url(#o)"/>
+  <path class="lo" d="M1080 550H1100V108H1084" marker-end="url(#o)"/>
+  <text class="m" x="1112" y="250" transform="rotate(90 1112 250)">what worked feeds back</text>
+</svg>

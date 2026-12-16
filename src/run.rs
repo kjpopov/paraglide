@@ -323,6 +323,9 @@ fn unix_ms() -> u64 {
 // ponytail: process-wide, one session per process; pass handles if there are ever two.
 pub static UI: std::sync::OnceLock<std::sync::mpsc::Sender<Value>> = std::sync::OnceLock::new();
 static TYPED: std::sync::OnceLock<UnboundedSender<Event>> = std::sync::OnceLock::new();
+/// The app window is up (it fills the screen). The agent minimizes it before looking at or acting
+/// on the desktop; the window sets this again when it gets focus.
+pub static WINDOW_UP: AtomicBool = AtomicBool::new(false);
 
 pub fn ui_send(v: Value) {
     if let Some(tx) = UI.get() {
@@ -534,6 +537,14 @@ impl Ctx<'_> {
 
     /// Risk check, then run one command (or print it in dry-run), and log it.
     /// `size` is the screenshot the coordinates refer to.
+    /// Live, with the app window up: minimize it so screenshots, clicks and keys reach the desktop.
+    async fn make_room(&self) {
+        if self.live && WINDOW_UP.swap(false, Ordering::Relaxed) {
+            ui_send(json!({"event": "__hide"}));
+            tokio::time::sleep(Duration::from_millis(300)).await;
+        }
+    }
+
     async fn act(&mut self, line: &str, cmd: &Cmd, flagged: bool, coords: Coords, size: (u32, u32), t0: Instant) -> Result<bool> {
         let risky = is_risky(cmd, flagged) || sends_message(&self.request, cmd);
         let mut confirmed = Value::Null;
@@ -546,6 +557,9 @@ impl Ctx<'_> {
             } else {
                 println!("    dry-run: would ask before doing it");
             }
+        }
+        if self.live {
+            self.make_room().await; // after an Allow/Skip, the window is back up
         }
         let result = if confirmed == json!(false) {
             Ok(false)
@@ -779,7 +793,7 @@ pub async fn run(args: &[String]) -> Result<()> {
     log.event(
         0,
         "session",
-        json!({"planner": spec.label(), "coords": format!("{:?}", spec.coords), "whisper": whisper, "gpu": cfg!(feature = "gpu"),
+        json!({"planner": spec.label(), "understand": crate::understand::MODEL, "coords": format!("{:?}", spec.coords), "whisper": whisper, "gpu": cfg!(feature = "gpu"),
                "live": live, "screen": [d.logical.0, d.logical.1], "end_silence_ms": END_SILENCE_MS, "version": env!("CARGO_PKG_VERSION")}),
     );
 
@@ -1083,6 +1097,7 @@ async fn handle(cx: &mut Ctx<'_>, client: &Client, spec: &Spec, said: &str, unde
             cx.log.event(cx.req, "feedback", json!({"for": req, "reward": -1.0, "why": "rephrased"}));
         }
     }
+    cx.make_room().await;
     let (route, (how, summary)) = if let Some(steps) = replay {
         // Worked at least twice the same way: replay it without asking any model.
         println!("  learned (no model) -> {}   (+{})", steps.join(" / "), ms(t0.elapsed()));

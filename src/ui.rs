@@ -2,6 +2,8 @@
 //! (ui.html) over the same agent as `run`: every session log event is forwarded to the page, and
 //! the page sends back typed requests and Allow/Skip answers.
 
+use std::sync::atomic::Ordering;
+
 use serde_json::{json, Value};
 use tao::dpi::LogicalSize;
 use tao::event::{Event, WindowEvent};
@@ -42,10 +44,10 @@ pub fn main(args: Vec<String>) -> anyhow::Result<()> {
     let (w, h) = icon.dimensions();
     let window = WindowBuilder::new()
         .with_title("Paraglide")
-        .with_inner_size(LogicalSize::new(420.0, 680.0))
-        .with_min_inner_size(LogicalSize::new(340.0, 480.0))
-        .with_always_on_top(true)
-        .with_decorations(false) // the page draws its own header: drag it to move, x to close
+        .with_inner_size(LogicalSize::new(1280.0, 820.0))
+        .with_min_inner_size(LogicalSize::new(760.0, 520.0))
+        .with_maximized(true)
+        .with_decorations(false) // the page draws its own title bar and window buttons
         .with_window_icon(Icon::from_rgba(icon.into_raw(), w, h).ok())
         .build(&event_loop)?;
 
@@ -56,7 +58,7 @@ pub fn main(args: Vec<String>) -> anyhow::Result<()> {
             let Ok(msg) = serde_json::from_str::<Value>(req.body()) else { return };
             match msg["type"].as_str() {
                 Some("send") => crate::run::send_typed(msg["text"].as_str().unwrap_or_default().to_string()),
-                Some(t @ ("ready" | "drag" | "close")) => {
+                Some(t @ ("ready" | "drag" | "close" | "minimize" | "maximize")) => {
                     let _ = ready.send_event(json!({"event": format!("__{t}")}));
                 }
                 _ => {}
@@ -71,6 +73,7 @@ pub fn main(args: Vec<String>) -> anyhow::Result<()> {
     #[cfg(not(target_os = "linux"))]
     let webview = builder.build(&window)?;
 
+    crate::run::WINDOW_UP.store(true, Ordering::Relaxed);
     // Events that arrive before the page has loaded wait here.
     let mut queue: Option<Vec<Value>> = Some(Vec::new());
     event_loop.run(move |event, _, flow| {
@@ -85,6 +88,16 @@ pub fn main(args: Vec<String>) -> anyhow::Result<()> {
                 let _ = window.drag_window();
             }
             Event::UserEvent(v) if v["event"] == "__close" => *flow = ControlFlow::Exit,
+            Event::UserEvent(v) if v["event"] == "__minimize" || v["event"] == "__hide" => window.set_minimized(true),
+            Event::UserEvent(v) if v["event"] == "__maximize" => window.set_maximized(!window.is_maximized()),
+            // A risky step waits for Allow/Skip: bring the window back for it.
+            Event::UserEvent(v) if v["event"] == "ask" => {
+                window.set_minimized(false);
+                window.set_focus();
+                crate::run::WINDOW_UP.store(true, Ordering::Relaxed);
+                let _ = webview.evaluate_script(&format!("pg.on({v})"));
+            }
+            Event::WindowEvent { event: WindowEvent::Focused(true), .. } => crate::run::WINDOW_UP.store(true, Ordering::Relaxed),
             Event::UserEvent(v) => match &mut queue {
                 Some(q) => q.push(v),
                 None => {

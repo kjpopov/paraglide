@@ -6,188 +6,223 @@
 <title>Paraglide</title>
 <style>
   :root {
-    --bg: #F6F7FB; --surface: #FFFFFF; --surface-2: #F0F1F7; --border: #E3E5EF;
-    --text: #151735; --text-2: #5A5D7A; --text-3: #8A8DA6;
-    --brand: #1E2050; --accent: #E85D04; --accent-soft: #FFF0E6;
-    --ok: #15803D; --ok-soft: #E8F6EE; --warn: #B45309; --warn-soft: #FEF3E2;
-    --err: #C62828; --err-soft: #FDECEC; --info: #4F46E5; --info-soft: #EEF0FF;
-    --shadow: 0 1px 2px rgba(21,23,53,.06), 0 4px 16px rgba(21,23,53,.06);
+    --bg: #F7F8FB; --surface: #FFFFFF; --surface-2: #F1F3F8; --border: #E4E7EF; --border-2: #EEF0F5;
+    --text: #12142B; --text-2: #565A75; --text-3: #8A8EA6;
+    --brand: #1E2050; --accent: #E85D04; --accent-soft: #FFF1E7; --accent-line: #FFD3B3;
+    --ok: #15803D; --ok-soft: #E9F7EF; --warn: #B45309; --warn-soft: #FEF4E4;
+    --err: #C62828; --err-soft: #FDEDED; --info: #4F46E5; --info-soft: #EEF0FF;
+    --shadow-sm: 0 1px 2px rgba(18,20,43,.05);
+    --shadow: 0 1px 2px rgba(18,20,43,.04), 0 6px 20px rgba(18,20,43,.06);
     --radius: 14px; --ease: cubic-bezier(.2,.8,.2,1);
     --font: Inter, "SF Pro Text", "Segoe UI Variable", "Segoe UI", "Adwaita Sans", Cantarell, system-ui, sans-serif;
     --mono: "JetBrains Mono", "SF Mono", "Cascadia Code", "DejaVu Sans Mono", ui-monospace, monospace;
-  }
-  @media (prefers-color-scheme: dark) {
-    :root {
-      --bg: #0E0F1A; --surface: #171829; --surface-2: #1F2135; --border: #2A2D45;
-      --text: #ECEDF6; --text-2: #A9ACC6; --text-3: #7C7F9C;
-      --brand: #C9CBFF; --accent: #FF7A1A; --accent-soft: rgba(255,122,26,.14);
-      --ok: #4ADE80; --ok-soft: rgba(74,222,128,.12); --warn: #FBBF24; --warn-soft: rgba(251,191,36,.12);
-      --err: #F87171; --err-soft: rgba(248,113,113,.12); --info: #A5B4FC; --info-soft: rgba(165,180,252,.12);
-      --shadow: 0 1px 2px rgba(0,0,0,.3), 0 8px 24px rgba(0,0,0,.25);
-    }
+    color-scheme: light;
   }
   * { box-sizing: border-box; margin: 0; }
   html, body { height: 100%; }
-  body {
-    font: 14px/1.5 var(--font); color: var(--text); background: var(--bg);
-    display: flex; flex-direction: column; -webkit-font-smoothing: antialiased; overflow: hidden;
-  }
+  body { font: 14px/1.5 var(--font); color: var(--text); background: var(--bg); -webkit-font-smoothing: antialiased; overflow: hidden; }
+  button { font: inherit; color: inherit; }
   svg.i { width: 16px; height: 16px; flex: none; stroke: currentColor; fill: none; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+  :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 
-  /* Header */
-  header {
-    display: flex; align-items: center; gap: 10px; padding: 14px 16px 12px;
-    border-bottom: 1px solid var(--border); background: var(--surface);
-  }
-  .logo { width: 34px; height: 34px; border-radius: 10px; background: #fff; display: grid; place-items: center; box-shadow: var(--shadow); }
-  .logo svg { width: 28px; height: 28px; }
-  .title { font-weight: 650; font-size: 15px; letter-spacing: -.01em; }
-  .status { display: flex; align-items: center; gap: 6px; font-size: 12px; color: var(--text-2); }
-  .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--text-3); }
-  .status[data-s="listening"] .dot { background: var(--ok); box-shadow: 0 0 0 0 var(--ok); animation: pulse 2s infinite; }
-  .status[data-s="working"] .dot { background: var(--accent); }
-  .status[data-s="silent"] .dot, .status[data-s="error"] .dot { background: var(--err); }
-  .mode {
-    margin-left: auto; font-size: 11px; font-weight: 600; letter-spacing: .04em; text-transform: uppercase;
-    padding: 4px 9px; border-radius: 999px; background: var(--surface-2); color: var(--text-2);
-  }
-  .mode.live { background: var(--accent-soft); color: var(--accent); }
-  header { cursor: grab; user-select: none; -webkit-user-select: none; }
-  .close {
-    width: 32px; height: 32px; border-radius: 8px; border: 0; background: transparent; color: var(--text-3);
-    display: grid; place-items: center; cursor: pointer; margin-right: -6px; transition: background .15s var(--ease), color .15s;
-  }
-  .close:hover { background: var(--surface-2); color: var(--text); }
+  .app { display: grid; grid-template-columns: 272px 1fr; height: 100%; }
 
-  /* Feed */
-  main { flex: 1; overflow-y: auto; padding: 16px 16px 8px; scroll-behavior: smooth; }
-  .empty { height: 100%; display: flex; flex-direction: column; align-items: center; justify-content: center; text-align: center; gap: 6px; padding: 24px; }
-  .empty .big { width: 72px; height: 72px; border-radius: 20px; background: #fff; display: grid; place-items: center; box-shadow: var(--shadow); margin-bottom: 10px; }
-  .empty .big svg { width: 58px; height: 58px; }
-  .empty h1 { font-size: 20px; font-weight: 650; letter-spacing: -.02em; }
-  .empty p { color: var(--text-2); max-width: 280px; }
-  .chips { display: flex; flex-wrap: wrap; gap: 8px; justify-content: center; margin-top: 14px; }
-  .chip {
-    font: inherit; font-size: 13px; color: var(--text); background: var(--surface); border: 1px solid var(--border);
-    padding: 8px 12px; border-radius: 999px; cursor: pointer; min-height: 36px;
-    transition: border-color .15s var(--ease), transform .15s var(--ease);
+  /* Sidebar */
+  aside { background: var(--surface); border-right: 1px solid var(--border); display: flex; flex-direction: column; min-height: 0; }
+  .brand { display: flex; align-items: center; gap: 10px; padding: 18px 18px 14px; user-select: none; -webkit-user-select: none; }
+  .brand .mark { width: 36px; height: 36px; border-radius: 10px; background: #fff; border: 1px solid var(--border); display: grid; place-items: center; }
+  .brand .mark svg { width: 28px; height: 28px; }
+  .brand b { font-size: 16px; font-weight: 700; letter-spacing: -.02em; }
+  .brand small { display: block; font-size: 11.5px; color: var(--text-3); }
+  .side-scroll { flex: 1; overflow-y: auto; padding: 4px 12px 12px; display: flex; flex-direction: column; gap: 18px; }
+  .group h3 { font-size: 11px; font-weight: 600; letter-spacing: .06em; text-transform: uppercase; color: var(--text-3); padding: 0 8px 6px; }
+  .panel { border: 1px solid var(--border); border-radius: 12px; padding: 12px; background: var(--surface); }
+  .state { display: flex; align-items: center; gap: 10px; }
+  .state .orb { width: 34px; height: 34px; border-radius: 50%; display: grid; place-items: center; background: var(--surface-2); color: var(--text-3); flex: none; }
+  .state[data-s="listening"] .orb { background: var(--ok-soft); color: var(--ok); }
+  .state[data-s="working"] .orb { background: var(--accent-soft); color: var(--accent); }
+  .state[data-s="silent"] .orb, .state[data-s="error"] .orb { background: var(--err-soft); color: var(--err); }
+  .state[data-s="listening"] .orb { animation: pulse 2.2s infinite; }
+  .state b { display: block; font-size: 14px; font-weight: 600; }
+  .state span { font-size: 12px; color: var(--text-2); }
+  .kv { display: grid; grid-template-columns: auto 1fr; gap: 6px 12px; margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--border-2); font-size: 12.5px; }
+  .kv dt { color: var(--text-3); } .kv dd { color: var(--text); text-align: right; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .pill { display: inline-block; font-size: 11px; font-weight: 600; padding: 1px 8px; border-radius: 999px; background: var(--surface-2); color: var(--text-2); }
+  .pill.live { background: var(--accent-soft); color: var(--accent); }
+  .stats { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+  .stat { border: 1px solid var(--border); border-radius: 12px; padding: 10px 12px; }
+  .stat b { display: block; font-size: 20px; font-weight: 650; letter-spacing: -.02em; font-variant-numeric: tabular-nums; }
+  .stat span { font-size: 11.5px; color: var(--text-3); }
+  .history { list-style: none; padding: 0; display: grid; gap: 2px; }
+  .history button {
+    width: 100%; display: flex; align-items: center; gap: 8px; text-align: left; padding: 8px 10px; border: 0; border-radius: 9px;
+    background: transparent; cursor: pointer; font-size: 13px; color: var(--text-2); transition: background .15s var(--ease), color .15s;
   }
-  .chip:hover { border-color: var(--accent); }
-  .chip:active { transform: scale(.97); }
+  .history button:hover { background: var(--surface-2); color: var(--text); }
+  .history button .label { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .history button > span:first-child { display: flex; }
+  .history .ok { color: var(--ok); } .history .bad { color: var(--err); } .history .run { color: var(--accent); }
+  .muted { font-size: 12.5px; color: var(--text-3); padding: 0 8px; }
+  .side-foot { padding: 12px 18px 16px; border-top: 1px solid var(--border); font-size: 12px; color: var(--text-3); display: flex; gap: 8px; align-items: flex-start; }
+  .side-foot svg { margin-top: 2px; }
 
-  .card {
-    background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius);
-    padding: 12px 14px; margin-bottom: 10px; box-shadow: var(--shadow);
-    animation: rise .24s var(--ease) both;
+  /* Main */
+  .main { display: flex; flex-direction: column; min-width: 0; min-height: 0; }
+  .topbar { display: flex; align-items: center; gap: 12px; height: 60px; padding: 0 8px 0 28px; border-bottom: 1px solid var(--border); background: rgba(255,255,255,.85); backdrop-filter: blur(8px); user-select: none; -webkit-user-select: none; cursor: default; }
+  .topbar h1 { font-size: 16px; font-weight: 650; letter-spacing: -.01em; }
+  .topbar .sub { font-size: 13px; color: var(--text-3); }
+  .topbar .grow { flex: 1; }
+  .wbtn { width: 40px; height: 36px; border-radius: 8px; border: 0; background: transparent; color: var(--text-2); display: grid; place-items: center; cursor: pointer; transition: background .15s, color .15s; }
+  .wbtn:hover { background: var(--surface-2); color: var(--text); }
+  .wbtn.x:hover { background: var(--err-soft); color: var(--err); }
+  .content { flex: 1; overflow-y: auto; scroll-behavior: smooth; }
+  .col { max-width: 780px; margin: 0 auto; padding: 28px 28px 16px; }
+
+  .hero { min-height: calc(100vh - 220px); display: flex; flex-direction: column; align-items: center; justify-content: center; text-align: center; gap: 8px; }
+  .hero .mark { width: 84px; height: 84px; border-radius: 24px; background: #fff; border: 1px solid var(--border); box-shadow: var(--shadow); display: grid; place-items: center; margin-bottom: 14px; }
+  .hero .mark svg { width: 66px; height: 66px; }
+  .hero h2 { font-size: 28px; font-weight: 700; letter-spacing: -.03em; }
+  .hero p { color: var(--text-2); font-size: 15px; max-width: 440px; }
+  .ideas { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-top: 24px; width: 100%; max-width: 620px; }
+  .idea {
+    display: flex; gap: 12px; align-items: flex-start; text-align: left; padding: 14px 16px; border-radius: 14px; cursor: pointer;
+    border: 1px solid var(--border); background: var(--surface); box-shadow: var(--shadow-sm);
+    transition: border-color .15s var(--ease), box-shadow .15s var(--ease), transform .15s var(--ease);
   }
-  .card .top { display: flex; align-items: flex-start; gap: 8px; }
-  .card .said { font-weight: 600; font-size: 14.5px; line-height: 1.4; flex: 1; overflow-wrap: anywhere; }
-  .badge { font-size: 11px; font-weight: 600; padding: 2px 8px; border-radius: 999px; white-space: nowrap; margin-top: 1px; }
+  .idea:hover { border-color: var(--accent-line); box-shadow: var(--shadow); }
+  .idea:active { transform: scale(.985); }
+  .idea .ic { width: 32px; height: 32px; border-radius: 9px; background: var(--accent-soft); color: var(--accent); display: grid; place-items: center; flex: none; }
+  .idea b { display: block; font-size: 13.5px; font-weight: 600; color: var(--text); }
+  .idea .d { display: block; font-size: 12.5px; color: var(--text-3); margin-top: 2px; }
+
+  .card { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); padding: 16px 18px; margin-bottom: 12px; box-shadow: var(--shadow-sm); animation: rise .24s var(--ease) both; }
+  .card .top { display: flex; align-items: flex-start; gap: 10px; }
+  .card .said { font-weight: 600; font-size: 15px; line-height: 1.45; flex: 1; overflow-wrap: anywhere; }
+  .badge { font-size: 11.5px; font-weight: 600; padding: 2px 9px; border-radius: 999px; white-space: nowrap; margin-top: 2px; }
   .badge.direct { background: var(--ok-soft); color: var(--ok); }
   .badge.learned { background: var(--info-soft); color: var(--info); }
   .badge.agent { background: var(--surface-2); color: var(--text-2); }
-  .steps { list-style: none; padding: 0; margin: 8px 0 0; display: grid; gap: 4px; }
-  .steps li { display: flex; align-items: center; gap: 8px; font-size: 13px; color: var(--text-2); animation: fade .2s var(--ease) both; }
+  .steps { list-style: none; padding: 0; margin: 10px 0 0; display: grid; gap: 6px; }
+  .steps li { display: flex; align-items: center; gap: 10px; font-size: 13px; color: var(--text-2); animation: fade .2s var(--ease) both; }
+  .steps li .ic { width: 24px; height: 24px; border-radius: 7px; background: var(--surface-2); display: grid; place-items: center; flex: none; }
+  .steps li .ic svg { width: 14px; height: 14px; }
   .steps li .arg { font-family: var(--mono); font-size: 12px; color: var(--text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .steps li.fail { color: var(--err); }
-  .answer {
-    margin-top: 10px; padding: 10px 12px; border-radius: 10px; background: var(--surface-2);
-    border-left: 3px solid var(--accent); font-size: 13.5px; line-height: 1.55;
-  }
-  .foot { display: flex; align-items: center; gap: 6px; margin-top: 10px; font-size: 12px; color: var(--text-3); }
+  .answer { margin-top: 12px; padding: 12px 14px; border-radius: 10px; background: var(--accent-soft); border: 1px solid var(--accent-line); font-size: 14px; line-height: 1.6; }
+  .foot { display: flex; align-items: center; gap: 6px; margin-top: 12px; padding-top: 10px; border-top: 1px solid var(--border-2); font-size: 12.5px; color: var(--text-3); }
   .foot.done { color: var(--ok); } .foot.unsure { color: var(--warn); } .foot.bad { color: var(--err); }
   .foot .t { margin-left: auto; font-variant-numeric: tabular-nums; color: var(--text-3); }
   .spin { width: 14px; height: 14px; border-radius: 50%; border: 2px solid var(--border); border-top-color: var(--accent); animation: spin .8s linear infinite; }
+  .card.flash { animation: flash 1s var(--ease); }
 
-  .hearing {
-    display: flex; align-items: center; gap: 10px; padding: 10px 14px; margin-bottom: 10px;
-    border-radius: var(--radius); border: 1px dashed var(--accent); background: var(--accent-soft); color: var(--text);
-  }
+  .dock { padding: 0 28px 22px; }
+  .dock .col { padding: 0; }
+  .hearing { display: flex; align-items: center; gap: 10px; padding: 10px 14px; margin-bottom: 10px; border-radius: 12px; border: 1px dashed var(--accent); background: var(--accent-soft); }
   .bars { display: flex; gap: 3px; align-items: center; height: 16px; }
   .bars i { width: 3px; height: 100%; border-radius: 2px; background: var(--accent); animation: bar 1s var(--ease) infinite; }
   .bars i:nth-child(2) { animation-delay: .15s } .bars i:nth-child(3) { animation-delay: .3s } .bars i:nth-child(4) { animation-delay: .45s }
   .hearing .txt { font-style: italic; overflow-wrap: anywhere; }
+  form { display: flex; gap: 10px; align-items: center; padding: 8px 8px 8px 16px; border: 1px solid var(--border); border-radius: 16px; background: var(--surface); box-shadow: var(--shadow); transition: border-color .15s, box-shadow .15s; }
+  form:focus-within { border-color: var(--accent); box-shadow: 0 0 0 4px var(--accent-soft), var(--shadow); }
+  form .mic { color: var(--text-3); } form .mic.on { color: var(--ok); }
+  input { flex: 1; border: 0; outline: 0; background: transparent; font: inherit; font-size: 15px; color: var(--text); min-width: 0; height: 40px; }
+  input::placeholder { color: var(--text-3); }
+  .send { height: 40px; padding: 0 16px; border-radius: 11px; border: 0; cursor: pointer; display: flex; align-items: center; gap: 6px; font-weight: 600; background: var(--brand); color: #fff; transition: opacity .15s, transform .15s; }
+  .send:disabled { opacity: .35; cursor: default; }
+  .send:not(:disabled):active { transform: scale(.97); }
+  .hint { text-align: center; font-size: 12px; color: var(--text-3); margin-top: 8px; }
 
-  /* Confirmation sheet */
-  .sheet {
-    position: fixed; left: 12px; right: 12px; bottom: 12px; z-index: 40;
-    background: var(--surface); border: 1px solid var(--border); border-radius: 18px; padding: 16px;
-    box-shadow: 0 12px 40px rgba(0,0,0,.25); animation: up .22s var(--ease) both;
-  }
-  .scrim { position: fixed; inset: 0; background: rgba(10,11,25,.45); z-index: 30; animation: fade .2s both; }
-  .sheet h2 { font-size: 15px; font-weight: 650; display: flex; align-items: center; gap: 8px; }
-  .sheet h2 svg { color: var(--warn); width: 18px; height: 18px; }
-  .sheet p { color: var(--text-2); font-size: 13px; margin-top: 4px; }
-  .sheet code { display: block; margin-top: 10px; padding: 10px 12px; border-radius: 10px; background: var(--surface-2); font: 12.5px/1.5 var(--mono); overflow-wrap: anywhere; }
-  .row { display: flex; gap: 8px; margin-top: 14px; }
-  .btn {
-    flex: 1; font: inherit; font-weight: 600; min-height: 44px; border-radius: 12px; cursor: pointer;
-    border: 1px solid var(--border); background: var(--surface); color: var(--text);
-    transition: filter .15s var(--ease), transform .15s var(--ease);
-  }
+  /* Confirmation */
+  .scrim { position: fixed; inset: 0; background: rgba(18,20,43,.4); z-index: 30; display: grid; place-items: center; animation: fade .2s both; }
+  .modal { width: min(460px, calc(100% - 32px)); background: var(--surface); border-radius: 18px; padding: 22px; box-shadow: 0 20px 60px rgba(18,20,43,.25); animation: pop .22s var(--ease) both; }
+  .modal .ic { width: 40px; height: 40px; border-radius: 12px; background: var(--warn-soft); color: var(--warn); display: grid; place-items: center; margin-bottom: 12px; }
+  .modal .ic svg { width: 20px; height: 20px; }
+  .modal h2 { font-size: 17px; font-weight: 650; }
+  .modal p { color: var(--text-2); font-size: 13.5px; margin-top: 4px; }
+  .modal code { display: block; margin-top: 14px; padding: 12px 14px; border-radius: 10px; background: var(--surface-2); font: 13px/1.5 var(--mono); overflow-wrap: anywhere; }
+  .row { display: flex; gap: 10px; margin-top: 18px; }
+  .btn { flex: 1; font-weight: 600; min-height: 44px; border-radius: 12px; cursor: pointer; border: 1px solid var(--border); background: var(--surface); transition: filter .15s, transform .15s; }
   .btn:active { transform: scale(.98); }
   .btn.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
   .btn.primary:hover { filter: brightness(1.06); }
-  .hint { text-align: center; font-size: 11.5px; color: var(--text-3); margin-top: 8px; }
+  .modal .hint { margin-top: 10px; }
+  .btn:focus-visible { outline: 2px solid var(--accent-line); outline-offset: 2px; }
 
-  /* Composer */
-  footer { padding: 10px 12px 12px; border-top: 1px solid var(--border); background: var(--surface); }
-  form { display: flex; gap: 8px; align-items: center; }
-  .field {
-    flex: 1; display: flex; align-items: center; gap: 8px; padding: 0 12px; min-height: 44px;
-    border: 1px solid var(--border); border-radius: 12px; background: var(--bg);
-    transition: border-color .15s var(--ease), box-shadow .15s var(--ease);
-  }
-  .field:focus-within { border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }
-  .field svg { color: var(--text-3); }
-  .field.on svg { color: var(--ok); }
-  input { flex: 1; border: 0; outline: 0; background: transparent; font: inherit; color: var(--text); min-width: 0; }
-  input::placeholder { color: var(--text-3); }
-  .send {
-    width: 44px; height: 44px; border-radius: 12px; border: 0; cursor: pointer; display: grid; place-items: center;
-    background: var(--brand); color: var(--bg); transition: transform .15s var(--ease), opacity .15s;
-  }
-  .send:disabled { opacity: .4; cursor: default; }
-  .send:not(:disabled):active { transform: scale(.95); }
-  .send svg { width: 18px; height: 18px; }
-  .tip { display: flex; align-items: center; gap: 6px; font-size: 11.5px; color: var(--text-3); margin-top: 8px; }
-  :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
-  .fatal { margin: 16px; padding: 14px; border-radius: var(--radius); background: var(--err-soft); color: var(--err); }
-  .boot { height: 100%; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 12px; color: var(--text-2); }
-  .boot .spin { width: 22px; height: 22px; }
+  .fatal { margin: 40px auto; max-width: 560px; padding: 16px 18px; border-radius: var(--radius); background: var(--err-soft); color: var(--err); }
+  .boot { min-height: calc(100vh - 220px); display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 12px; color: var(--text-2); }
+  .boot .spin { width: 24px; height: 24px; }
 
+  @media (max-width: 900px) { .app { grid-template-columns: 1fr; } aside { display: none; } .ideas { grid-template-columns: 1fr; } }
   @keyframes rise { from { opacity: 0; transform: translateY(6px) } to { opacity: 1; transform: none } }
-  @keyframes up { from { opacity: 0; transform: translateY(16px) } to { opacity: 1; transform: none } }
+  @keyframes pop { from { opacity: 0; transform: scale(.96) } to { opacity: 1; transform: none } }
   @keyframes fade { from { opacity: 0 } to { opacity: 1 } }
   @keyframes spin { to { transform: rotate(360deg) } }
   @keyframes bar { 0%, 100% { transform: scaleY(.3) } 50% { transform: scaleY(1) } }
-  @keyframes pulse { 0% { box-shadow: 0 0 0 0 rgba(21,128,61,.45) } 70% { box-shadow: 0 0 0 6px rgba(21,128,61,0) } 100% { box-shadow: 0 0 0 0 rgba(21,128,61,0) } }
+  @keyframes pulse { 0% { box-shadow: 0 0 0 0 rgba(21,128,61,.35) } 70% { box-shadow: 0 0 0 8px rgba(21,128,61,0) } 100% { box-shadow: 0 0 0 0 rgba(21,128,61,0) } }
+  @keyframes flash { 0% { box-shadow: 0 0 0 3px var(--accent-line) } 100% { box-shadow: var(--shadow-sm) } }
   @media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation: none !important; transition: none !important; } }
 </style>
 </head>
 <body>
-<header>
-  <div class="logo" aria-hidden="true">%LOGO%</div>
-  <div>
-    <div class="title">Paraglide</div>
-    <div class="status" id="status" data-s="starting" role="status" aria-live="polite"><span class="dot"></span><span id="statusText">Starting…</span></div>
+<div class="app">
+  <aside>
+    <div class="brand"><div class="mark" aria-hidden="true">%LOGO%</div><div><b>Paraglide</b><small id="version">Voice computer agent</small></div></div>
+    <div class="side-scroll">
+      <section class="group">
+        <h3>Status</h3>
+        <div class="panel">
+          <div class="state" id="state" data-s="starting" role="status" aria-live="polite">
+            <div class="orb"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="2" width="6" height="12" rx="3"/><path d="M5 10a7 7 0 0 0 14 0M12 17v5"/></svg></div>
+            <div><b id="stateText">Starting…</b><span id="stateSub">Loading speech-to-text</span></div>
+          </div>
+          <dl class="kv">
+            <dt>Mode</dt><dd><span class="pill" id="mode">Dry run</span></dd>
+            <dt>Microphone</dt><dd id="mic">–</dd>
+            <dt>Speech</dt><dd id="stt">–</dd>
+            <dt>Understanding</dt><dd id="und">–</dd>
+            <dt>Screen agent</dt><dd id="planner">–</dd>
+          </dl>
+        </div>
+      </section>
+      <section class="group">
+        <h3>This session</h3>
+        <div class="stats">
+          <div class="stat"><b id="sReq">0</b><span>Requests</span></div>
+          <div class="stat"><b id="sDone">0</b><span>Done</span></div>
+          <div class="stat"><b id="sTime">–</b><span>Median time</span></div>
+          <div class="stat"><b id="sInstant">–</b><span>Instant</span></div>
+        </div>
+      </section>
+      <section class="group">
+        <h3>History</h3>
+        <ul class="history" id="history"></ul>
+      </section>
+    </div>
+    <div class="side-foot"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="3"/><path d="M3 8h5V3"/></svg>Stop anytime: move the mouse into a screen corner.</div>
+  </aside>
+
+  <div class="main">
+    <div class="topbar" id="topbar">
+      <div><h1>Activity</h1></div>
+      <span class="sub" id="topSub">Say what you want done, or type it.</span>
+      <div class="grow"></div>
+      <button class="wbtn" data-win="minimize" aria-label="Minimize"><svg class="i" viewBox="0 0 24 24"><path d="M5 12h14"/></svg></button>
+      <button class="wbtn" data-win="maximize" aria-label="Maximize or restore"><svg class="i" viewBox="0 0 24 24"><rect x="5" y="5" width="14" height="14" rx="2"/></svg></button>
+      <button class="wbtn x" data-win="close" aria-label="Close Paraglide"><svg class="i" viewBox="0 0 24 24"><path d="M18 6 6 18M6 6l12 12"/></svg></button>
+    </div>
+    <div class="content" id="content"><div class="col" id="feed" aria-live="polite"></div></div>
+    <div class="dock"><div class="col">
+      <div id="hearing"></div>
+      <form id="composer" autocomplete="off">
+        <svg class="i mic" id="micIcon" viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="2" width="6" height="12" rx="3"/><path d="M5 10a7 7 0 0 0 14 0M12 17v5"/></svg>
+        <input id="input" aria-label="Type a request" placeholder="Speak, or type a request…">
+        <button class="send" id="send" type="submit" disabled>Send<svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14M13 6l6 6-6 6"/></svg></button>
+      </form>
+      <div class="hint" id="hint">The mic is always on. Speaking again interrupts what's running.</div>
+    </div></div>
   </div>
-  <span class="mode" id="mode">Dry run</span>
-  <button class="close" id="close" aria-label="Close Paraglide"><svg class="i" viewBox="0 0 24 24"><path d="M18 6 6 18M6 6l12 12"/></svg></button>
-</header>
-<main id="feed" aria-live="polite"></main>
-<footer>
-  <form id="composer" autocomplete="off">
-    <label class="field" id="field">
-      <svg class="i" viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="2" width="6" height="12" rx="3"/><path d="M5 10a7 7 0 0 0 14 0M12 17v5"/></svg>
-      <input id="input" aria-label="Type a request" placeholder="Speak, or type a request…">
-    </label>
-    <button class="send" id="send" type="submit" aria-label="Send" disabled>
-      <svg class="i" viewBox="0 0 24 24"><path d="M5 12h14M13 6l6 6-6 6"/></svg>
-    </button>
-  </form>
-  <div class="tip"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="3"/><path d="M3 8h5V3"/></svg>Stop anytime: move the mouse into a screen corner.</div>
-</footer>
+</div>
+<div id="modal"></div>
 
 <script>
 const ICON = {
@@ -202,13 +237,19 @@ const ICON = {
   warn: '<path d="M12 3 2 20h20L12 3zM12 10v4M12 17h.01"/>',
   x: '<path d="M18 6 6 18M6 6l12 12"/>',
   shield: '<path d="M12 3 4 6v6c0 5 3.5 8 8 9 4.5-1 8-4 8-9V6l-8-3z"/><path d="M12 8v4M12 15h.01"/>',
+  plane: '<path d="M17.8 19.2 16 11l3.5-3.5C21 6 21.5 4 21 3c-1-.5-3 0-4.5 1.5L13 8 4.8 6.2c-.5-.1-.9.1-1.1.5l-.3.5c-.2.5-.1 1 .3 1.3L9 12l-2 3H4l-1 1 3 2 2 3 1-1v-3l3-2 3.5 5.3c.3.4.8.5 1.3.3l.5-.2c.4-.3.6-.7.5-1.2z"/>',
+  mail: '<rect x="2" y="4" width="20" height="16" rx="2"/><path d="m22 7-10 6L2 7"/>',
+  spark: '<path d="M12 3v4M12 17v4M3 12h4M17 12h4M5.6 5.6l2.8 2.8M15.6 15.6l2.8 2.8M5.6 18.4l2.8-2.8M15.6 8.4l2.8-2.8"/>',
+  tab: '<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 9h18M8 4v5"/>',
 };
 const svg = (k) => `<svg class="i" viewBox="0 0 24 24" aria-hidden="true">${ICON[k] || ICON.click}</svg>`;
 const esc = (s) => String(s ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 const $ = (id) => document.getElementById(id);
-const send = (text) => window.ipc.postMessage(JSON.stringify({ type: 'send', text }));
+const post = (m) => window.ipc.postMessage(JSON.stringify(m));
+const send = (text) => post({ type: 'send', text });
+const model = (m) => String(m || '–').replace(/^[a-z]+:/, '').replace(/^[^/]+\//, '').replace(/\+.*$/, '');
 
-const S = { ready: false, live: false, mic: null, working: 0, partial: '', held: '', ask: null, fatal: null, reqs: [] };
+const S = { ready: false, live: false, mic: null, micName: '', info: {}, working: 0, partial: '', held: '', ask: null, fatal: null, reqs: [] };
 const req = (id) => {
   let r = S.reqs.find((r) => r.id === id);
   if (!r) { r = { id, said: '', route: '', how: '', steps: [], summary: '', ms: 0, unsure: false }; S.reqs.push(r); }
@@ -230,8 +271,8 @@ window.pg = {
     const id = e.req ?? 0, s = (k) => e[k] ?? '';
     switch (e.event) {
       case 'mode': S.live = !!e.live; break;
-      case 'session': S.ready = true; break;
-      case 'mic': S.mic = !!e.signal; break;
+      case 'session': S.ready = true; S.info = e; S.live = !!e.live; break;
+      case 'mic': S.mic = !!e.signal; S.micName = s('source'); break;
       case 'partial': S.partial = s('text'); break;
       case 'held': S.held = s('text'); S.partial = ''; break;
       case 'heard': case 'typed': S.partial = ''; S.held = ''; req(id).said = s('text'); S.working = id; break;
@@ -261,17 +302,17 @@ window.pg = {
 };
 
 function statusOf() {
-  if (S.fatal) return ['error', 'Could not start'];
-  if (!S.ready) return ['starting', 'Starting…'];
-  if (S.ask) return ['working', 'Waiting for you'];
-  if (S.working) return ['working', 'Working…'];
-  if (S.mic === false) return ['silent', 'Mic is silent'];
-  return ['listening', 'Listening'];
+  if (S.fatal) return ['error', 'Could not start', 'See the message on the right'];
+  if (!S.ready) return ['starting', 'Starting…', 'Loading speech-to-text and screen access'];
+  if (S.ask) return ['working', 'Waiting for you', 'A step needs your OK'];
+  if (S.working) return ['working', 'Working…', S.live ? 'Acting on your screen' : 'Showing what it would do'];
+  if (S.mic === false) return ['silent', 'Mic is silent', 'Check the input device; typing works'];
+  return ['listening', 'Listening', 'Just speak'];
 }
 
 function card(r) {
   const badge = { direct: ['direct', 'Instant'], learned: ['learned', 'Learned'], agent: ['agent', 'Agent'] }[r.route];
-  const steps = r.steps.map((st) => `<li class="${st.failed ? 'fail' : ''}">${svg(st.verb)}<span>${esc(st.label)}</span><span class="arg">${esc(st.arg)}</span></li>`).join('');
+  const steps = r.steps.map((st) => `<li class="${st.failed ? 'fail' : ''}"><span class="ic">${svg(st.verb)}</span><span>${esc(st.label)}</span><span class="arg">${esc(st.arg)}</span></li>`).join('');
   let foot;
   if (!r.how) foot = `<div class="foot"><span class="spin" aria-hidden="true"></span>Working…</div>`;
   else {
@@ -282,51 +323,80 @@ function card(r) {
     else if (r.how === 'interrupted') foot = `<div class="foot">${svg('x')}Interrupted${t}</div>`;
     else foot = `<div class="foot bad">${svg('x')}${esc(r.how.replace(/_/g, ' '))}${t}</div>`;
   }
-  return `<article class="card"><div class="top"><div class="said">${esc(r.said || '…')}</div>${badge ? `<span class="badge ${badge[0]}">${badge[1]}</span>` : ''}</div>
+  return `<article class="card" id="r${r.id}"><div class="top"><div class="said">${esc(r.said || '…')}</div>${badge ? `<span class="badge ${badge[0]}">${badge[1]}</span>` : ''}</div>
     ${steps ? `<ul class="steps">${steps}</ul>` : ''}${r.summary ? `<div class="answer">${esc(r.summary)}</div>` : ''}${foot}</article>`;
 }
 
-let lastHtml = '';
-function render() {
-  const [s, text] = statusOf();
-  $('status').dataset.s = s; $('statusText').textContent = text;
+const IDEAS = [
+  ['spark', 'What is the latest DeepSeek model?', 'Searches and reads you the answer'],
+  ['tab', 'Open a new tab and go to YouTube', 'Runs instantly, no screenshot'],
+  ['plane', 'Find the cheapest flight to Mumbai next Friday', 'Searches, compares, reports back'],
+  ['mail', 'Open my inbox and summarize the latest email', 'Looks at the screen for you'],
+];
+
+function sidebar() {
+  const [s, text, sub] = statusOf();
+  $('state').dataset.s = s; $('stateText').textContent = text; $('stateSub').textContent = sub;
   $('mode').textContent = S.live ? 'Live' : 'Dry run'; $('mode').classList.toggle('live', S.live);
-  $('field').classList.toggle('on', S.mic === true);
+  $('mic').textContent = S.mic === null ? '–' : (S.mic ? 'On' : 'Silent'); $('mic').title = S.micName;
+  const i = S.info;
+  if (i.whisper) $('stt').textContent = `Whisper ${i.whisper} · ${i.gpu ? 'GPU' : 'CPU'}`;
+  $('und').textContent = model(i.understand); $('und').title = i.understand || '';
+  $('planner').textContent = model(i.planner); $('planner').title = i.planner || '';
+  if (i.version) $('version').textContent = `v${i.version} · local speech`;
+  const ended = S.reqs.filter((r) => r.how);
+  const done = ended.filter((r) => r.how === 'done' || r.how === 'dry_run');
+  const times = ended.map((r) => r.ms).filter(Boolean).sort((a, b) => a - b);
+  $('sReq').textContent = S.reqs.length; $('sDone').textContent = done.length;
+  $('sTime').textContent = times.length ? (times[times.length >> 1] / 1000).toFixed(1) + ' s' : '–';
+  $('sInstant').textContent = ended.length ? Math.round(100 * ended.filter((r) => r.route === 'direct' || r.route === 'learned').length / ended.length) + '%' : '–';
+  const hist = [...S.reqs].reverse().map((r) => {
+    const icon = !r.how ? `<span class="run">${svg('spark')}</span>` : (r.how === 'done' || r.how === 'dry_run') ? `<span class="ok">${svg('done')}</span>` : `<span class="bad">${svg('x')}</span>`;
+    return `<li><button data-go="${r.id}">${icon}<span class="label">${esc(r.said || '…')}</span></button></li>`;
+  }).join('');
+  $('history').innerHTML = hist || '<li class="muted">Your requests show up here.</li>';
+}
+
+let lastHtml = '', lastModal = '';
+function render() {
+  sidebar();
+  $('micIcon').classList.toggle('on', S.mic === true);
   let html;
   if (S.fatal) html = `<div class="fatal"><strong>Paraglide could not start.</strong><br>${esc(S.fatal)}</div>`;
   else if (!S.ready) html = `<div class="boot"><span class="spin"></span>Loading speech-to-text and screen access…</div>`;
-  else {
-    const hearing = S.held ? `<div class="hearing"><div class="bars"><i></i><i></i><i></i><i></i></div><span class="txt">${esc(S.held)} — waiting for the rest</span></div>`
-      : S.partial ? `<div class="hearing"><div class="bars"><i></i><i></i><i></i><i></i></div><span class="txt">${esc(S.partial)}</span></div>` : '';
-    html = S.reqs.length || hearing ? S.reqs.map(card).join('') + hearing
-      : `<div class="empty"><div class="big">${document.querySelector('.logo').innerHTML}</div><h1>Just say it.</h1>
-         <p>Paraglide is listening. Ask in your own words, or try one of these.</p>
-         <div class="chips">${['What is the latest DeepSeek model?', 'Open a new tab and go to YouTube', 'Scroll down a bit'].map((c) => `<button class="chip" data-say="${esc(c)}">${esc(c)}</button>`).join('')}</div></div>`;
+  else if (!S.reqs.length) html = `<div class="hero"><div class="mark">${document.querySelector('.brand .mark').innerHTML}</div><h2>Just say it.</h2>
+      <p>Paraglide is listening. Ask in your own words and it does it on your computer, or try one of these.</p>
+      <div class="ideas">${IDEAS.map(([ic, t, d]) => `<button class="idea" data-say="${esc(t)}"><span class="ic">${svg(ic)}</span><span><b>${esc(t)}</b><span class="d">${esc(d)}</span></span></button>`).join('')}</div></div>`;
+  else html = S.reqs.map(card).join('');
+  if (html !== lastHtml) {
+    const c = $('content'), atBottom = c.scrollHeight - c.scrollTop - c.clientHeight < 60;
+    $('feed').innerHTML = html; lastHtml = html;
+    if (atBottom) c.scrollTop = c.scrollHeight;
   }
-  if (S.ask) html += `<div class="scrim"></div><div class="sheet" role="alertdialog" aria-labelledby="askT"><h2 id="askT">${svg('shield')}Allow this step?</h2>
+  const bars = '<div class="bars"><i></i><i></i><i></i><i></i></div>';
+  $('hearing').innerHTML = S.held ? `<div class="hearing">${bars}<span class="txt">${esc(S.held)} — waiting for the rest</span></div>`
+    : S.partial ? `<div class="hearing">${bars}<span class="txt">${esc(S.partial)}</span></div>` : '';
+  const modal = S.ask ? `<div class="scrim"><div class="modal" role="alertdialog" aria-labelledby="askT"><div class="ic">${svg('shield')}</div><h2 id="askT">Allow this step?</h2>
     <p>This could send, delete or change something. Nothing happens until you allow it.</p><code>${esc(S.ask.line)}</code>
     <div class="row"><button class="btn" id="skip">Skip</button><button class="btn primary" id="allow">Allow</button></div>
-    <div class="hint">or say “yes” · Esc skips</div></div>`;
-  if (html !== lastHtml) {
-    const feed = $('feed'), atBottom = feed.scrollHeight - feed.scrollTop - feed.clientHeight < 40;
-    feed.innerHTML = html; lastHtml = html;
-    if (atBottom) feed.scrollTop = feed.scrollHeight;
-    if (S.ask) $('skip').focus();
-  }
+    <div class="hint">or say “yes” · Esc skips</div></div></div>` : '';
+  if (modal !== lastModal) { $('modal').innerHTML = modal; lastModal = modal; if (S.ask) $('skip').focus(); }
 }
 
-$('feed').addEventListener('click', (ev) => {
+document.addEventListener('click', (ev) => {
   const t = ev.target.closest('button'); if (!t) return;
   if (t.dataset.say) send(t.dataset.say);
+  if (t.dataset.win) post({ type: t.dataset.win });
+  if (t.dataset.go) { const el = $('r' + t.dataset.go); if (el) { el.scrollIntoView({ block: 'center' }); el.classList.remove('flash'); void el.offsetWidth; el.classList.add('flash'); } }
   if (t.id === 'allow') send('y');
   if (t.id === 'skip') send('n');
 });
 document.addEventListener('keydown', (ev) => { if (ev.key === 'Escape' && S.ask) send('n'); });
-// The window has no system frame: the header moves it.
-document.querySelector('header').addEventListener('mousedown', (ev) => {
-  if (ev.button === 0 && !ev.target.closest('button')) window.ipc.postMessage(JSON.stringify({ type: 'drag' }));
-});
-$('close').addEventListener('click', () => window.ipc.postMessage(JSON.stringify({ type: 'close' })));
+// No system frame: the top bar and the brand move the window; double-click maximizes.
+for (const el of [$('topbar'), document.querySelector('.brand')]) {
+  el.addEventListener('mousedown', (ev) => { if (ev.button === 0 && ev.detail === 1 && !ev.target.closest('button')) post({ type: 'drag' }); });
+  el.addEventListener('dblclick', (ev) => { if (!ev.target.closest('button')) post({ type: 'maximize' }); });
+}
 $('input').addEventListener('input', () => { $('send').disabled = !$('input').value.trim(); });
 $('composer').addEventListener('submit', (ev) => {
   ev.preventDefault();
@@ -334,7 +404,7 @@ $('composer').addEventListener('submit', (ev) => {
   send(v); $('input').value = ''; $('send').disabled = true;
 });
 render();
-window.ipc.postMessage(JSON.stringify({ type: 'ready' }));
+post({ type: 'ready' });
 </script>
 </body>
 </html>

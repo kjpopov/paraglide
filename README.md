@@ -14,7 +14,7 @@
   <img alt="Status: proof of concept" src="https://img.shields.io/badge/status-proof%20of%20concept-orange">
 </p>
 
-<p align="center"><img src="assets/ui.png" width="380" alt="The Paraglide window: requests with their steps and results"></p>
+<p align="center"><img src="assets/ui.png" width="900" alt="The Paraglide app: a sidebar with status, session numbers and history, and a feed of requests with their steps, answers and timings"></p>
 
 Paraglide listens all the time, transcribes on your machine as you talk, and acts on your
 desktop. "Open Brave and search for the latest DeepSeek model" starts opening Brave while
@@ -54,6 +54,19 @@ The first run asks GNOME for permission to share the screen and control input. A
   cheapest flight to Mumbai") goes to the screenshot agent.
 - **Risky steps ask first.** Sending, deleting, paying and similar steps wait for your "yes" (or the Yes button).
 - **Kill switch:** move the mouse into any screen corner.
+
+## How it works
+
+<p align="center"><img src="assets/architecture.svg" width="900" alt="Architecture: speech is detected and transcribed on your machine, one fast model call turns it into commands, which run instantly, replay a learned sequence, or go to a screen agent; a check scores each request and feeds what worked back"></p>
+
+1. **Hear.** Voice detection and Whisper run on your machine, so audio never leaves it.
+2. **Understand.** One fast model call turns what you said into commands. It starts on partial
+   transcripts while you're still talking.
+3. **Act.** Simple commands run at once. Anything that needs the screen goes to a screenshot
+   agent that looks, acts and repeats until it's done. Risky steps wait for your OK.
+4. **Learn.** Every live request is checked and scored, so what worked is reused next time.
+
+While it acts, the app window minimizes itself so it doesn't cover what it's working on.
 
 ## It learns from every session
 
