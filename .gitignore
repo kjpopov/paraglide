@@ -1,4 +1,9 @@
-.vexp/
 target/
 .env
 .env.local
+.vexp/
+# local data: models, captures, recordings (never in git)
+models/
+data/
+out/
+bench/voice/*.wav

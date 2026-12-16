@@ -1,5 +1,5 @@
 //! Question 3: where does the time go from end of speech to the first action?
-//! Replays the recorded commands (poc/voice) through: VAD endpoint → STT → planner first line → input.
+//! Replays the recorded commands (bench/voice) through: VAD endpoint → STT → planner first line → input.
 
 use std::path::Path;
 use std::time::{Duration, Instant};
@@ -9,7 +9,8 @@ use silero_vad_crs::SileroVad;
 
 use crate::llm::{Client, Spec};
 
-const RATE: usize = 16_000;
+use crate::stt::{wav_bytes, Local, RATE};
+use crate::{ms, pct};
 const CHUNK: usize = 512; // Silero's 32 ms window at 16 kHz
 /// Measured in question 1: portal pointer call (0.4 ms) + move to visible on screen (5.1 ms).
 const INPUT_MS: f64 = 5.5;
@@ -23,7 +24,7 @@ struct Clip {
 }
 
 fn load_clips() -> Result<Vec<Clip>> {
-    let dir = Path::new("voice");
+    let dir = Path::new("bench/voice");
     let tsv = std::fs::read_to_string(dir.join("transcripts.tsv")).context("run scripts/record_commands.sh first")?;
     let mut clips = Vec::new();
     for line in tsv.lines() {
@@ -50,7 +51,7 @@ fn load_clips() -> Result<Vec<Clip>> {
         }
         clips.push(Clip { name: file.into(), truth: truth.into(), audio, speech_end });
     }
-    anyhow::ensure!(!clips.is_empty(), "no usable recordings in poc/voice");
+    anyhow::ensure!(!clips.is_empty(), "no usable recordings in bench/voice");
     Ok(clips)
 }
 
@@ -77,11 +78,11 @@ fn endpoint(clip: &Clip, silence_ms: f64) -> Result<(Option<f64>, Duration)> {
     Ok((None, compute / (clip.audio.len() / CHUNK).max(1) as u32))
 }
 
-/// Split one long take into voice/cmdNN.wav: speech runs found by Silero, joined across pauses
+/// Split one long take into bench/voice/cmdNN.wav: speech runs found by Silero, joined across pauses
 /// shorter than 800 ms. Each clip keeps 300 ms before the speech and up to 1.5 s of real room
-/// audio after it. The number of runs must match voice/transcripts.tsv.
+/// audio after it. The number of runs must match bench/voice/transcripts.tsv.
 pub fn split(args: &[String]) -> Result<()> {
-    let path = args.first().map(String::as_str).unwrap_or("voice/take.wav");
+    let path = args.first().map(String::as_str).unwrap_or("bench/voice/take.wav");
     let audio: Vec<i16> = hound::WavReader::open(path)?.into_samples::<i16>().collect::<Result<_, _>>()?;
     let mut vad = SileroVad::new().map_err(|e| anyhow::anyhow!("{e:?}"))?;
     let mut runs: Vec<(usize, usize)> = Vec::new(); // sample ranges of speech
@@ -97,14 +98,14 @@ pub fn split(args: &[String]) -> Result<()> {
         }
     }
     runs.retain(|(a, b)| b - a >= RATE / 5); // drop clicks and breaths under 200 ms
-    let tsv = std::fs::read_to_string("voice/transcripts.tsv")?;
+    let tsv = std::fs::read_to_string("bench/voice/transcripts.tsv")?;
     let names: Vec<&str> = tsv.lines().filter_map(|l| l.split('\t').next()).collect();
     for (i, (a, b)) in runs.iter().enumerate() {
         println!("  speech {:>2}: {:6.2}-{:6.2} s", i + 1, *a as f64 / RATE as f64, *b as f64 / RATE as f64);
     }
     anyhow::ensure!(
         runs.len() == names.len(),
-        "found {} spoken commands, expected {}. Check the take (voice/take.wav) and record again",
+        "found {} spoken commands, expected {}. Check the take (bench/voice/take.wav) and record again",
         runs.len(),
         names.len()
     );
@@ -112,23 +113,12 @@ pub fn split(args: &[String]) -> Result<()> {
     for (i, ((a, b), name)) in runs.iter().zip(&names).enumerate() {
         let next = runs.get(i + 1).map_or(audio.len(), |r| r.0);
         let (from, to) = (a.saturating_sub(RATE * 3 / 10), (b + RATE * 3 / 2).min(next.saturating_sub(RATE / 10)).max(*b));
-        let mut w = hound::WavWriter::create(Path::new("voice").join(name), spec)?;
+        let mut w = hound::WavWriter::create(Path::new("bench/voice").join(name), spec)?;
         audio[from..to].iter().try_for_each(|s| w.write_sample(*s))?;
         w.finalize()?;
     }
-    println!("Wrote {} clips to poc/voice/. Next: cargo run --release -- latency", names.len());
+    println!("Wrote {} clips to bench/voice/. Next: cargo run --release -- latency", names.len());
     Ok(())
-}
-
-pub(crate) fn wav_bytes(audio: &[f32]) -> Result<Vec<u8>> {
-    let mut cur = std::io::Cursor::new(Vec::new());
-    let spec = hound::WavSpec { channels: 1, sample_rate: RATE as u32, bits_per_sample: 16, sample_format: hound::SampleFormat::Int };
-    let mut w = hound::WavWriter::new(&mut cur, spec)?;
-    for s in audio {
-        w.write_sample((s.clamp(-1.0, 1.0) * 32767.0) as i16)?;
-    }
-    w.finalize()?;
-    Ok(cur.into_inner())
 }
 
 fn words(s: &str) -> Vec<String> {
@@ -156,49 +146,50 @@ fn wer(truth: &str, heard: &str) -> f64 {
     d[h.len()] as f64 / r.len().max(1) as f64
 }
 
-pub(crate) fn pct(v: &[f64], p: f64) -> f64 {
-    let mut v = v.to_vec();
-    v.sort_by(f64::total_cmp);
-    v.get(((v.len() as f64 - 1.0) * p).round() as usize).copied().unwrap_or(f64::NAN)
-}
-
-pub(crate) fn ms(d: Duration) -> f64 {
-    d.as_secs_f64() * 1000.0
-}
-
-pub(crate) struct Local {
-    ctx: whisper_rs::WhisperContext,
-    /// Words to bias recognition towards (Whisper's initial prompt), e.g. product names.
-    pub(crate) prompt: Option<String>,
-}
-
-impl Local {
-    pub(crate) fn load(model: &str) -> Result<(Self, Duration)> {
-        let t = Instant::now();
-        let ctx = whisper_rs::WhisperContext::new_with_params(&format!("models/ggml-{model}.bin"), Default::default())
-            .with_context(|| format!("poc/models/ggml-{model}.bin"))?;
-        Ok((Self { ctx, prompt: None }, t.elapsed()))
-    }
-
-    pub(crate) fn transcribe(&self, audio: &[f32]) -> Result<(String, Duration)> {
-        let t = Instant::now();
-        let mut state = self.ctx.create_state()?;
-        let mut p = whisper_rs::FullParams::new(whisper_rs::SamplingStrategy::Greedy { best_of: 1 });
-        p.set_language(Some("en"));
-        p.set_n_threads(6);
-        p.set_no_context(true);
-        if let Some(prompt) = &self.prompt {
-            p.set_initial_prompt(prompt);
+/// `stt-bench [model]`: replays the requests saved in the session logs through Whisper settings and
+/// compares each transcript with the full 30 s window's (the reference).
+pub fn stt_bench(args: &[String]) -> Result<()> {
+    let model = args.first().map_or("small", String::as_str);
+    let mut clips = Vec::new();
+    let logs = crate::portal::state_dir().join("logs");
+    for dir in std::fs::read_dir(&logs)?.flatten() {
+        for f in std::fs::read_dir(dir.path())?.flatten() {
+            let path = f.path();
+            if path.extension().is_some_and(|e| e == "wav") {
+                let mut r = hound::WavReader::open(&path)?;
+                let audio: Vec<f32> = r.samples::<i16>().map(|s| s.map(|v| v as f32 / 32768.0)).collect::<Result<_, _>>()?;
+                clips.push(audio);
+            }
         }
-        p.set_single_segment(true);
-        p.set_print_progress(false);
-        p.set_print_realtime(false);
-        p.set_print_special(false);
-        p.set_print_timestamps(false);
-        state.full(p, audio)?;
-        let text: String = state.as_iter().map(|s| s.to_string()).collect();
-        Ok((text.trim().to_string(), t.elapsed()))
     }
+    println!("{} recordings, model {model}", clips.len());
+    let mut variants: Vec<(&str, Local)> = Vec::new();
+    // Also measured on 136 requests (small, Vulkan): shrinking Whisper's 30 s window to the clip
+    // (audio_ctx) is 3x faster but changes ~30% of words, so it is not used.
+    for (name, flash) in [("standard attention", false), ("flash attention", true)] {
+        let l = Local::load_with(model, flash)?;
+        l.transcribe(&vec![0.0; RATE])?; // warm up
+        variants.push((name, l));
+    }
+    let reference: Vec<String> = clips.iter().map(|a| variants[0].1.transcribe(a).map(|r| r.0)).collect::<Result<_>>()?;
+    for (name, l) in &variants {
+        let (mut times, mut same, mut words, mut wrong) = (Vec::new(), 0, 0, 0);
+        for (a, want) in clips.iter().zip(&reference) {
+            let (got, dt) = l.transcribe(a)?;
+            times.push(dt.as_millis());
+            let (g, w) = (crate::memory::words(&got), crate::memory::words(want));
+            same += (g == w) as usize;
+            if g != w && *name != variants[0].0 {
+                println!("  full:  {want}\n  {name}: {got}");
+            }
+            words += w.len();
+            wrong += w.iter().filter(|x| !g.contains(x)).count() + g.len().saturating_sub(w.len());
+        }
+        times.sort();
+        println!("{name:28} p50 {:4} ms  p90 {:4} ms   same text {same}/{}   words off {:.1}%",
+                 times[times.len() / 2], times[times.len() * 9 / 10], clips.len(), 100.0 * wrong as f64 / words.max(1) as f64);
+    }
+    Ok(())
 }
 
 const PLANNER: &str = "You operate a computer for the user by writing command lines, one per line, no other text. \
@@ -289,7 +280,7 @@ pub async fn run(args: &[String]) -> Result<()> {
         }
     }
     std::fs::create_dir_all("results")?;
-    std::fs::write("results/latency-transcripts.tsv", &heard_log)?;
+    std::fs::write("bench/results/latency-transcripts.tsv", &heard_log)?;
 
     // 3. Planner: time to the first complete command line, streamed, warm connection, fixed screenshot.
     println!("\n### Planner (streamed, warm connection, ScreenSpot screenshot + the true request)\n");

@@ -293,3 +293,15 @@ impl Client {
         Ok(ids)
     }
 }
+
+/// First two numbers after "click", else the first two numbers anywhere.
+pub fn parse_point(text: &str) -> Option<(f64, f64)> {
+    let lower = text.to_lowercase();
+    let tail = lower.find("click").map_or(lower.as_str(), |i| &lower[i..]);
+    let nums: Vec<f64> = tail
+        .split(|c: char| !(c.is_ascii_digit() || c == '.'))
+        .filter_map(|s| s.trim_matches('.').parse().ok())
+        .take(2)
+        .collect();
+    (nums.len() == 2).then(|| (nums[0], nums[1]))
+}

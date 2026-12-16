@@ -1,11 +1,11 @@
 #!/usr/bin/env bash
-# Record the Phase 1 voice commands (16 kHz mono WAV) into poc/voice/.
+# Record the Phase 1 voice commands (16 kHz mono WAV) into bench/voice/.
 # In a terminal: press Enter, say it naturally, press Enter again to stop.
 # Without a keyboard (Claude Code's !): a 3-2-1 countdown, then a fixed 3-5 s take.
 # Leave about half a second of silence after you finish speaking: the test
 # measures how fast the end of speech is detected.
 set -euo pipefail
-cd "$(dirname "$0")/../voice"
+cd "$(dirname "$0")/../bench/voice"
 
 phrases=(
   "open firefox"
@@ -46,4 +46,4 @@ for i in "${!phrases[@]}"; do
   printf "cmd%s.wav\t%s\n" "$n" "$p" >> transcripts.tsv
 done
 echo
-echo "Saved $(ls cmd*.wav | wc -l) recordings and transcripts.tsv in poc/voice/"
+echo "Saved $(ls cmd*.wav | wc -l) recordings and transcripts.tsv in bench/voice/"

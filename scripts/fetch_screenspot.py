@@ -1,7 +1,7 @@
-"""Fetch a fixed sample of ScreenSpot-v2 desktop items (Apache-2.0) into poc/data/.
+"""Fetch a fixed sample of ScreenSpot-v2 desktop items (Apache-2.0) into data/.
 
 Reads only the needed PNGs out of the 1.3 GB image zip with HTTP range requests.
-Usage: python3 -I poc/scripts/fetch_screenspot.py [N]   (default 50)
+Usage: python3 -I scripts/fetch_screenspot.py [N]   (default 50)
 """
 
 import io
@@ -83,7 +83,7 @@ def main():
         for i in sample
     ]
     (DATA / "accuracy.json").write_text(json.dumps(rows, indent=1))
-    print(f"{len(rows)} items -> poc/data/accuracy.json")
+    print(f"{len(rows)} items -> data/accuracy.json")
 
 
 if __name__ == "__main__":

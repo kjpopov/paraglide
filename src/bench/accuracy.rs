@@ -8,7 +8,7 @@ use anyhow::{Context, Result};
 use serde::Deserialize;
 use serde_json::json;
 
-use crate::llm::{Client, Coords, Spec};
+use crate::llm::{parse_point, Client, Coords, Spec};
 
 const MAX_EDGE: u32 = 1280;
 
@@ -29,18 +29,6 @@ fn system_prompt(coords: Coords, w: u32, h: u32) -> String {
         "You operate a computer. Find the user interface element the user describes in the screenshot. \
          Reply with exactly one line: click X Y, where X Y is the center of that element in {space}. No other text."
     )
-}
-
-/// First two numbers after "click", else the first two numbers anywhere.
-pub fn parse_point(text: &str) -> Option<(f64, f64)> {
-    let lower = text.to_lowercase();
-    let tail = lower.find("click").map_or(lower.as_str(), |i| &lower[i..]);
-    let nums: Vec<f64> = tail
-        .split(|c: char| !(c.is_ascii_digit() || c == '.'))
-        .filter_map(|s| s.trim_matches('.').parse().ok())
-        .take(2)
-        .collect();
-    (nums.len() == 2).then(|| (nums[0], nums[1]))
 }
 
 pub async fn run(args: &[String]) -> Result<()> {
@@ -70,7 +58,7 @@ pub async fn run(args: &[String]) -> Result<()> {
     std::fs::create_dir_all("results")?;
     let mut summary = Vec::new();
     for spec in &specs {
-        let file = format!("results/accuracy-{}-{:?}.jsonl", spec.label().replace(['/', ':'], "_"), spec.coords);
+        let file = format!("bench/results/accuracy-{}-{:?}.jsonl", spec.label().replace(['/', ':'], "_"), spec.coords);
         let mut out = std::fs::File::create(&file)?;
         let (mut hits, mut errors, mut lat, mut dists, mut tin, mut tout) = (0, 0, vec![], vec![], 0u64, 0u64);
         let mut by_kind = std::collections::BTreeMap::<String, (u32, u32)>::new();

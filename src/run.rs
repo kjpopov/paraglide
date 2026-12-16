@@ -1,4 +1,4 @@
-//! `poc run`: say something (or type it), and the computer does it.
+//! `paraglide run`: say something (or type it), and the computer does it.
 //! The mic is always listening: Silero VAD finds the end of each request (300 ms of silence) ->
 //! local Whisper -> fast-path rules, else the screenshot agent -> risk check -> portal input.
 //! Move the mouse into a screen corner to stop. Everything is logged locally (see `Log`).
@@ -18,8 +18,8 @@ use serde_json::{json, Value};
 use silero_vad_crs::SileroVad;
 use tokio::sync::mpsc::{unbounded_channel, UnboundedReceiver, UnboundedSender};
 
-use crate::accuracy::parse_point;
-use crate::latency::{wav_bytes, Local};
+use crate::llm::parse_point;
+use crate::stt::{wav_bytes, Local};
 use crate::llm::{Client, Coords, Spec};
 use crate::memory::{reward_for, Episode, Memory};
 use crate::understand::Understood;
@@ -760,7 +760,7 @@ pub async fn run(args: &[String]) -> Result<()> {
     let spec = Spec::parse(&planner)?;
 
     whisper_rs::install_logging_hooks(); // keep whisper.cpp's logs out of the terminal
-    anyhow::ensure!(Path::new(&format!("models/ggml-{whisper}.bin")).exists(), "missing poc/models/ggml-{whisper}.bin");
+    anyhow::ensure!(Path::new(&format!("models/ggml-{whisper}.bin")).exists(), "missing models/ggml-{whisper}.bin (see README)");
     let (mut stt, t) = Local::load(&whisper)?;
     // Names Whisper otherwise mishears ("DeepSeq", "deep-sick"), and a warm-up so the first request isn't slow.
     stt.prompt = Some("Open Chrome. Search for the latest DeepSeek model. Go to GitHub dot com. Open Brave. Scroll down. Press enter.".into());

@@ -2,7 +2,7 @@
 //! `look "goal"` (needs the screen), `wait` (you stopped mid-sentence) or `ignore` (not a request).
 //! It replaces the hand-written phrasing rules, which broke on "search on google for deepseek".
 
-use crate::latency::pct;
+use crate::pct;
 use crate::llm::{Client, Spec};
 use crate::run::{parse_line, Cmd};
 use anyhow::{Context, Result};

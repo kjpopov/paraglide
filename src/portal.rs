@@ -236,7 +236,7 @@ fn run_stream(fd: OwnedFd, node: u32, latest: Latest, frames: Arc<Mutex<u64>>, c
     let core = context.connect_fd_rc(fd, None)?;
     let stream = pw::stream::StreamBox::new(
         &core,
-        "paraglide-poc",
+        "paraglide",
         pw::properties::properties! {
             *pw::keys::MEDIA_TYPE => "Video",
             *pw::keys::MEDIA_CATEGORY => "Capture",
@@ -435,7 +435,7 @@ pub async fn selftest(args: &[String]) -> Result<()> {
         std::fs::create_dir_all(out)?;
         image::save_buffer(out.join("frame.png"), &f.to_rgba(), f.width, f.height, image::ColorType::Rgba8)?;
         println!(
-            "frame {}x{} physical (scale {:.2}), {:?} old, saved to poc/out/frame.png (pointer should be at the centre)",
+            "frame {}x{} physical (scale {:.2}), {:?} old, saved to out/frame.png (pointer should be at the centre)",
             f.width,
             f.height,
             f.width as f64 / w.max(1.0),

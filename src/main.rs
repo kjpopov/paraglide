@@ -1,18 +1,21 @@
-//! Paraglide Phase 1 proof of concept. Throwaway quality: it exists to produce
-//! numbers for poc/RESULTS.md, not to be shipped.
+//! Paraglide: talk to your computer and it does it. `paraglide ui` opens the app; the other
+//! subcommands are the measurements behind bench/RESULTS.md.
 
-mod accuracy;
-mod latency;
+mod bench;
 mod memory;
-mod routing;
 mod run;
+mod stt;
 mod ui;
 mod understand;
 mod verify;
 mod llm;
 mod portal;
 
+use std::time::Duration;
+
 use anyhow::{bail, Result};
+
+use bench::{accuracy, latency, routing};
 
 #[tokio::main]
 async fn main() -> Result<()> {
@@ -32,6 +35,7 @@ async fn main() -> Result<()> {
         Some("routing") => routing::run(&args[1..]).await,
         Some("understand-bench") => understand::bench(&args[1..]).await,
         Some("verify-bench") => verify::bench(&args[1..]).await,
+        Some("stt-bench") => latency::stt_bench(&args[1..]),
         Some("split") => latency::split(&args[1..]),
         Some("models") => {
             for id in llm::Client::new()?.models(args.get(1).map_or("groq", String::as_str)).await? {
@@ -39,6 +43,16 @@ async fn main() -> Result<()> {
             }
             Ok(())
         }
-        _ => bail!("usage: paraglide-poc ui [--live] | run [--live] [--planner vendor:model] [--whisper base|small] | stats | portal [--click X Y] | accuracy vendor:model ... | latency [--stt a,b] [--planner a,b] [--endpoint MS] | split [take.wav] | routing [--llm a,b] [--repeats N] | models vendor"),
+        _ => bail!("usage: paraglide ui [--live] | run [--live] [--planner vendor:model] [--whisper base|small] | stats | portal [--click X Y] | accuracy vendor:model ... | latency [--stt a,b] [--planner a,b] [--endpoint MS] | split [take.wav] | routing [--llm a,b] [--repeats N] | models vendor"),
     }
+}
+
+pub(crate) fn pct(v: &[f64], p: f64) -> f64 {
+    let mut v = v.to_vec();
+    v.sort_by(f64::total_cmp);
+    v.get(((v.len() as f64 - 1.0) * p).round() as usize).copied().unwrap_or(f64::NAN)
+}
+
+pub(crate) fn ms(d: Duration) -> f64 {
+    d.as_secs_f64() * 1000.0
 }

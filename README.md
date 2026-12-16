@@ -18,15 +18,14 @@
 
 Paraglide listens all the time, transcribes on your machine as you talk, and acts on your
 desktop. "Open Brave and search for the latest DeepSeek model" starts opening Brave while
-you're still talking. Simple commands skip the model entirely and run about **0.6 s after you
-stop talking**. Everything else goes to a screenshot agent that looks, acts and checks.
+you're still talking. Simple commands run about **1 s after you stop talking**. Anything that needs
+the screen goes to a screenshot agent that looks, acts and checks.
 
 It's an open alternative to voice computer-use agents like OpenAI's Skydive, and isn't
 affiliated with OpenAI. Linux first (GNOME on Wayland), then Windows, then macOS.
 
-**Status: Phase 1 proof of concept** in [`poc/`](poc/). The plan is in
-[docs/superpowers/specs](docs/superpowers/specs/2026-12-16-paraglide-design.md), and every design
-choice is backed by a measurement in [poc/RESULTS.md](poc/RESULTS.md).
+**Status: early (v0.1).** Every design choice is backed by a measurement in
+[bench/RESULTS.md](bench/RESULTS.md).
 
 ## Try it (Linux, GNOME on Wayland)
 
@@ -35,14 +34,13 @@ Needs Rust, PipeWire, WebKitGTK 4.1, a Vulkan GPU driver (for local speech-to-te
 
 ```sh
 cp .env.example .env                      # then fill in OPENROUTER_API_KEY
-cd poc
 curl -L -o models/ggml-small.bin https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-small.bin
 cargo run --release -- ui                 # the window, dry-run: shows what it would do
 cargo run --release -- ui --live          # really clicks and types
 ```
 
 `run` instead of `ui` gives the same thing in the terminal. No GPU? Build with
-`--no-default-features` (speech-to-text is then about 2.5 s instead of 0.3 s).
+`--no-default-features` (speech-to-text is then about 2.5 s instead of 0.13 s).
 
 The first run asks GNOME for permission to share the screen and control input. After that:
 
@@ -79,11 +77,30 @@ Screenshots and your request **are** sent to the model provider you configure (O
 default). Speech-to-text runs locally. See [SECURITY.md](SECURITY.md) for the safety model, and
 for how to report a problem.
 
+## Project layout
+
+```
+src/            the app
+  main.rs         command line: ui, run, stats and the benchmarks
+  run.rs          the agent: listen, understand, act, check, learn
+  understand.rs   what you said -> commands (one fast model call)
+  stt.rs          local speech-to-text (Whisper on the GPU)
+  portal.rs       screen capture and input on Linux (xdg-desktop-portal + PipeWire)
+  llm.rs          model providers (OpenRouter, Groq, Cerebras, Gemini, Jev)
+  memory.rs       scored past requests: hints and replay
+  verify.rs       did it really finish? (Jev checks the screen)
+  ui.rs, ui.html  the app window (a web view)
+  bench/          click accuracy, end-to-end latency, routing benchmarks
+bench/          benchmark data and results (RESULTS.md)
+scripts/        recording and dataset helpers
+assets/         logo and screenshots
+```
+
+Not in git: `models/` (Whisper weights), `data/` (benchmark screenshots), `out/`, `.env`.
+
 ## Contributing
 
-See [CONTRIBUTING.md](CONTRIBUTING.md). The background teardown of Skydive and of
-[Freefall](https://github.com/walidboulanouar/freefall) (MIT) is in
-[REVERSE_ENGINEERING.md](REVERSE_ENGINEERING.md).
+See [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ## License
 

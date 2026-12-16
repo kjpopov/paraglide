@@ -22,7 +22,7 @@ Findings:
 - Capture only sends frames when the screen changes. Phase 2 must keep the last frame around and treat "no new frame" as "nothing changed", not as stale.
 - GNOME shows its screen-sharing indicator in the top bar while the session is open. That's expected and good for trust.
 
-Still to check: clicks and keyboard input (covered by `poc run`), the GlobalShortcuts Stop key, fractional scaling (needs `scale-monitor-framebuffer` turned on in GNOME), multi-monitor.
+Still to check: clicks and keyboard input (covered by `paraglide run`), the GlobalShortcuts Stop key, fractional scaling (needs `scale-monitor-framebuffer` turned on in GNOME), multi-monitor.
 
 ## Question 2: which fast model clicks accurately?
 
@@ -149,3 +149,29 @@ The understanding runs on the live transcript while you talk; when the final wor
 ready at once ("search on google for deepseek": action 0.89 s after you stop). Otherwise a simple
 command takes about 1.3 s after you stop (speech-to-text 0.3 s + understanding 0.7 s), against
 0.6 s for the old rules, which were wrong too often.
+
+## Where the time goes after you stop talking
+
+From the live session logs after interruptions landed (77 requests):
+
+| Step | p50 | p90 |
+|---|---|---|
+| Silence that ends a request (300 ms) + waiting for the main loop | 408 ms | 1213 ms |
+| Speech-to-text (Whisper small, Vulkan) | 272 ms | 492 ms |
+| Understanding, when not already done while you spoke | 750 ms | 1023 ms |
+| **End of speech to first action** | **2386 ms** | **3267 ms** |
+
+Speech-to-text is about a tenth of it. Before interruptions, speech said while a request ran
+waited for that request to finish (p90 12.6 s); that is fixed.
+
+`stt-bench` replays the 136 saved requests through Whisper settings, against the standard one:
+
+| Setting | p50 | p90 | Same words as standard |
+|---|---|---|---|
+| Standard attention | 258 ms | 298 ms | (reference) |
+| **Flash attention** (chosen) | **129 ms** | **164 ms** | 122/136 |
+| Window cut to the clip's length (`audio_ctx` +128) | 80 ms | 146 ms | 72/136 (29% of words off) |
+
+Flash attention's differences go both ways ("DeepSeek" right where standard heard "DeepSeq",
+"VS Gold" where standard got "VS Code"), so it halves the time at about the same accuracy.
+Cutting the window is not worth its errors.

@@ -11,7 +11,7 @@
 use anyhow::{Context, Result};
 use serde_json::{json, Value};
 
-use crate::latency::{ms, pct};
+use crate::{ms, pct};
 use crate::llm::{Client, Spec};
 
 const JEV: &str = "typesafe/jev-1.14";
@@ -123,7 +123,7 @@ pub async fn run(args: &[String]) -> Result<()> {
     }
     eprintln!();
     std::fs::create_dir_all("results")?;
-    std::fs::write("results/routing-log.tsv", log)?;
+    std::fs::write("bench/results/routing-log.tsv", log)?;
 
     println!("\n| approach | LLM | first action right | single-click requests | multi-step requests | latency p50 / p95 | LLM calls |");
     println!("|---|---|---|---|---|---|---|");

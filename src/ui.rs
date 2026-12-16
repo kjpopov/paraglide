@@ -1,4 +1,4 @@
-//! `paraglide-poc ui [--live] [run options]`: the app window. A native window with a web view
+//! `paraglide ui [--live] [run options]`: the app window. A native window with a web view
 //! (ui.html) over the same agent as `run`: every session log event is forwarded to the page, and
 //! the page sends back typed requests and Allow/Skip answers.
 
@@ -10,8 +10,8 @@ use tao::window::{Icon, WindowBuilder};
 use wry::WebViewBuilder;
 
 const PAGE: &str = include_str!("ui.html");
-const LOGO_SVG: &str = include_str!("../../assets/logo.svg");
-const ICON_PNG: &[u8] = include_bytes!("../../assets/icon-256.png");
+const LOGO_SVG: &str = include_str!("../assets/logo.svg");
+const ICON_PNG: &[u8] = include_bytes!("../assets/icon-256.png");
 
 pub fn main(args: Vec<String>) -> anyhow::Result<()> {
     let event_loop = EventLoopBuilder::<Value>::with_user_event().build();

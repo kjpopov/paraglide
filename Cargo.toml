@@ -1,8 +1,8 @@
 [package]
-name = "paraglide-poc"
+name = "paraglide"
 version = "0.1.0"
 edition = "2024"
-description = "Paraglide proof of concept: a voice computer-use agent for the Linux desktop"
+description = "Talk to your computer and it does it: a fast, open-source voice agent for the desktop"
 license = "MIT OR Apache-2.0"
 publish = false
 

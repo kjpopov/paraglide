@@ -1,7 +1,7 @@
 //! Is the request really done? A second look at the final screen, so the learning loop
 //! does not learn from wrong "done" claims ("Let us DeepSeek model" -> a sign-in page, scored done).
 
-use crate::latency::{ms, pct};
+use crate::{ms, pct};
 use crate::llm::{Client, Spec};
 use anyhow::{Context, Result};
 use serde_json::json;
