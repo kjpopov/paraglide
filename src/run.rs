@@ -107,6 +107,76 @@ pub(crate) fn parse_line(line: &str) -> Option<(Cmd, bool)> {
     Some((cmd, risky))
 }
 
+/// Requests that need no model: matched as a whole (so "type a message to Sam saying hi" still goes
+/// to the model), they run in about a millisecond. `last_scroll` lets "again" and "a little more"
+/// repeat a recent scroll.
+fn instant(said: &str, last_scroll: Option<i32>) -> Option<Vec<String>> {
+    let s: String = said.to_lowercase().chars().filter(|c| !matches!(c, '.' | ',' | '!' | '?')).collect();
+    let s = s.trim();
+    let s = s.strip_prefix("please ").unwrap_or(s).trim_end_matches(" please");
+    let key = match s {
+        "next tab" => "ctrl+tab",
+        "previous tab" | "last tab" => "ctrl+shift+tab",
+        "new tab" | "open a new tab" | "open new tab" => "ctrl+t",
+        "close tab" | "close this tab" | "close the tab" => "ctrl+w",
+        "reopen tab" | "reopen the tab" | "reopen closed tab" => "ctrl+shift+t",
+        "zoom in" => "ctrl+=",
+        "zoom out" => "ctrl+-",
+        "reset zoom" => "ctrl+0",
+        "go back" => "alt+left",
+        "go forward" => "alt+right",
+        "refresh" | "reload" | "refresh the page" | "reload the page" => "ctrl+r",
+        "copy" | "copy that" | "copy it" => "ctrl+c",
+        "paste" | "paste it" | "paste that" => "ctrl+v",
+        "undo" | "undo that" => "ctrl+z",
+        "redo" => "ctrl+shift+z",
+        "select all" => "ctrl+a",
+        "play music" | "pause music" | "pause the music" | "resume music" | "resume the music" => "playpause",
+        "next song" | "next track" | "skip song" | "skip this song" => "next",
+        "previous song" | "previous track" | "last song" => "previous",
+        "mute" | "unmute" => "mute",
+        "volume up" | "louder" => "volumeup",
+        "volume down" | "quieter" => "volumedown",
+        _ => "",
+    };
+    if !key.is_empty() {
+        return Some(vec![format!("press {key}")]);
+    }
+    let scroll = |n: i32| format!("scroll {} {}", if n > 0 { "down" } else { "up" }, n.abs());
+    let w: Vec<&str> = s.split_whitespace().collect();
+    match w.as_slice() {
+        ["scroll", dir @ ("up" | "down"), tail @ ..] => {
+            let n: i32 = match tail {
+                [] => 5,
+                ["a", "bit" | "little"] | ["a", "little", "bit"] => 2,
+                ["a", "lot"] => 12,
+                [n] => n.parse().ok()?,
+                _ => return None,
+            };
+            Some(vec![format!("scroll {dir} {}", n.clamp(1, 15))])
+        }
+        ["again"] | ["more"] | ["scroll", "more"] | ["keep", "going"] => last_scroll.map(|n| vec![scroll(n)]),
+        ["a", "little" | "bit", "more"] => last_scroll.map(|n| vec![scroll(if n.abs() > 1 { n / 2 } else { n })]),
+        ["press", keys @ ..] if !keys.is_empty() => {
+            let combo = keys.join("+").replace("control", "ctrl");
+            keysyms(&combo)?;
+            Some(vec![format!("press {combo}")])
+        }
+        // Short text only: a long "type ..." is more likely a task ("type an email to ...").
+        ["type", text @ ..] if (1..=5).contains(&text.len()) => {
+            let original = said.trim().trim_end_matches(['.', '!', '?']);
+            Some(vec![format!("type \"{}\"", original.split_once(' ')?.1.trim())])
+        }
+        ["google", q @ ..] if !q.is_empty() => Some(vec![format!("search \"{}\"", q.join(" "))]),
+        ["open", what @ ..] if !what.is_empty() => {
+            let what = what.join(" ");
+            open_target(&what)?;
+            Some(vec![format!("open \"{what}\"")])
+        }
+        _ => None,
+    }
+}
+
 /// A Google results page usually shows the answer without visiting any site.
 fn google_url(q: &str) -> String {
     let enc: String = q
@@ -528,6 +598,8 @@ struct Ctx<'a> {
     /// The last few requests and what came of them, oldest first: what "it", "there" and
     /// "book on Chrome" refer to.
     recent: VecDeque<String>,
+    /// The last scroll (wheel steps, down positive) and when, for "again" / "a little more".
+    last_scroll: Option<(i32, Instant)>,
     /// A background check of the last "done": (episode id, request, Jev's answer).
     check: Option<(u64, String, tokio::task::JoinHandle<Result<(bool, Duration)>>)>,
     /// Speech heard while a request runs, already being understood, oldest first.
@@ -1058,6 +1130,7 @@ pub async fn run(args: &[String]) -> Result<()> {
         session,
         request: String::new(),
         recent: VecDeque::new(),
+        last_scroll: None,
         check: None,
         ahead: Vec::new(),
         allow_all: false,
@@ -1317,7 +1390,8 @@ async fn handle(cx: &mut Ctx<'_>, client: &Client, spec: &Spec, said: &str, unde
         cx.log.event(cx.req, "end", json!({"request": said, "how": "kill_switch_already_on"}));
         return;
     }
-    let replay = cx.memory.replay(said).filter(|_| !(cx.live && cx.memory.rephrase_of_last(said, unix_ms())));
+    let quick = instant(said, cx.last_scroll.filter(|(_, at)| at.elapsed() < Duration::from_secs(15)).map(|(n, _)| n));
+    let replay = quick.clone().or_else(|| cx.memory.replay(said).filter(|_| !(cx.live && cx.memory.rephrase_of_last(said, unix_ms()))));
     let u = match (&replay, understood) {
         (Some(_), _) => Understood::default(),
         (None, Some(u)) => u,
@@ -1355,10 +1429,14 @@ async fn handle(cx: &mut Ctx<'_>, client: &Client, spec: &Spec, said: &str, unde
     }
     cx.make_room().await;
     let (route, (how, summary)) = if let Some(steps) = replay {
-        // Worked last time with position-free steps: replay it without asking any model.
-        println!("  learned (no model) -> {}   (+{})", steps.join(" / "), ms(t0.elapsed()));
-        let cmds = steps.iter().filter_map(|s| parse_line(s)).collect();
-        ("learned", run_cmds(cx, client, spec, cmds, t0).await.1)
+        // An instant command, or it worked last time with position-free steps: no model at all.
+        let route = if quick.is_some() { "instant" } else { "learned" };
+        println!("  {route} (no model) -> {}   (+{})", steps.join(" / "), ms(t0.elapsed()));
+        let cmds: Vec<(Cmd, bool)> = steps.iter().filter_map(|s| parse_line(s)).collect();
+        if let Some(n) = cmds.iter().rev().find_map(|(c, _)| if let Cmd::Scroll(n) = c { Some(*n) } else { None }) {
+            cx.last_scroll = Some((n, Instant::now()));
+        }
+        (route, run_cmds(cx, client, spec, cmds, t0).await.1)
     } else {
         println!("  understood -> {}   (+{})", u.cmds.iter().map(|(c, _)| format!("{c:?}")).collect::<Vec<_>>().join(" / "), ms(t0.elapsed()));
         let (looked, r) = run_cmds(cx, client, spec, u.cmds, t0).await;
@@ -1410,6 +1488,26 @@ mod tests {
         assert_eq!(parse_line("scroll up 3"), Some((Cmd::Scroll(-3), false)));
         assert_eq!(parse_line("done \"searched\""), Some((Cmd::Done("searched".into()), false)));
         assert_eq!(parse_line("I will now click"), None);
+    }
+
+    #[test]
+    fn instant_commands() {
+        let i = |s: &str| instant(s, Some(6));
+        assert_eq!(i("Scroll down."), Some(vec!["scroll down 5".into()]));
+        assert_eq!(i("scroll up a bit"), Some(vec!["scroll up 2".into()]));
+        assert_eq!(i("A little more."), Some(vec!["scroll down 3".into()]));
+        assert_eq!(instant("again", None), None); // nothing to repeat
+        assert_eq!(i("Next tab"), Some(vec!["press ctrl+tab".into()]));
+        assert_eq!(i("press control t"), Some(vec!["press ctrl+t".into()]));
+        assert_eq!(i("Type Hello World."), Some(vec!["type \"Hello World\"".into()]));
+        assert_eq!(i("google rust traits"), Some(vec!["search \"rust traits\"".into()]));
+        // Whole-phrase only: anything more goes to the model.
+        assert_eq!(i("type a message to Sam saying I'll be late"), None);
+        assert_eq!(i("scroll down to the comments"), None);
+        assert_eq!(i("close all of the vs code windows"), None);
+        for lines in [i("zoom in"), i("next song"), i("scroll down 3")] {
+            assert!(lines.unwrap().iter().all(|l| parse_line(l).is_some()));
+        }
     }
 
     #[test]

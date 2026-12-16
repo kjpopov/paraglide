@@ -49,8 +49,19 @@ impl Spec {
     }
 }
 
-fn base_url(vendor: &str) -> Result<&'static str> {
+/// Models on your own machine (or server): no key needed unless the server wants one.
+fn local(vendor: &str) -> bool {
+    matches!(vendor, "ollama" | "lmstudio" | "local")
+}
+
+fn base_url(vendor: &str) -> Result<String> {
+    let env = |var: &str, default: &str| std::env::var(var).ok().filter(|v| !v.is_empty()).unwrap_or_else(|| default.to_string());
     Ok(match vendor {
+        "ollama" => return Ok(env("OLLAMA_BASE_URL", "http://127.0.0.1:11434/v1")),
+        "lmstudio" => return Ok(env("LMSTUDIO_BASE_URL", "http://127.0.0.1:1234/v1")),
+        // vLLM, llama.cpp's server or any other OpenAI-compatible server.
+        "local" => return std::env::var("PARAGLIDE_BASE_URL").context("local: set PARAGLIDE_BASE_URL (for example http://127.0.0.1:8000/v1)"),
+        "anthropic" => "https://api.anthropic.com/v1",
         "groq" => "https://api.groq.com/openai/v1",
         "gemini" => "https://generativelanguage.googleapis.com/v1beta/openai",
         "openrouter" => "https://openrouter.ai/api/v1",
@@ -58,8 +69,9 @@ fn base_url(vendor: &str) -> Result<&'static str> {
         "openai" => "https://api.openai.com/v1",
         // TypeSafe Jev through OpenRouter's Decisions API (same OpenRouter key).
         "jev" => "https://openrouter.ai/api/v1",
-        _ => bail!("unknown vendor {vendor} (groq, gemini, openrouter, cerebras, openai)"),
-    })
+        _ => bail!("unknown vendor {vendor} (openrouter, groq, cerebras, gemini, openai, anthropic, ollama, lmstudio, local)"),
+    }
+    .to_string())
 }
 
 /// Env var first (GROQ_API_KEY ...), then `secret-tool lookup service paraglide provider <vendor>`.
@@ -71,13 +83,17 @@ pub fn key(vendor: &str) -> Result<String> {
             return Ok(k);
         }
     }
+    if local(vendor) {
+        return Ok("local".into());
+    }
     let out = std::process::Command::new("secret-tool")
         .args(["lookup", "service", "paraglide", "provider", vendor])
         .output();
     match out {
         Ok(o) if o.status.success() && !o.stdout.is_empty() => Ok(String::from_utf8(o.stdout)?.trim().to_string()),
+        _ if cfg!(windows) => bail!("no key for {vendor}: add {var}=... to the .env file next to paraglide.exe, or run  setx {var} \"your key\"  and start Paraglide again"),
         _ => bail!(
-            "no key for {vendor}: add {var}=... to Paraglide/.env, or store it once with\n  secret-tool store --label='Paraglide {vendor}' service paraglide provider {vendor}"
+            "no key for {vendor}: add {var}=... to the .env file next to Paraglide, or store it once with\n  secret-tool store --label='Paraglide {vendor}' service paraglide provider {vendor}"
         ),
     }
 }

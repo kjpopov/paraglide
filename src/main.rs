@@ -23,6 +23,15 @@ use bench::{accuracy, latency, routing};
 
 #[tokio::main]
 async fn main() -> Result<()> {
+    // Started from another folder (a shortcut, a terminal elsewhere): work from the folder Paraglide
+    // is in, where its models/ and .env are.
+    if !std::path::Path::new("models").exists() {
+        if let Some(dir) = std::env::current_exe().ok().and_then(|e| e.parent().map(|d| d.to_path_buf())) {
+            if dir.join("models").exists() || dir.join(".env").exists() {
+                let _ = std::env::set_current_dir(dir);
+            }
+        }
+    }
     // Keys: environment first, then the nearest .env (searched upward), then the keyring.
     let _ = dotenvy::dotenv();
     let args: Vec<String> = std::env::args().skip(1).collect();
