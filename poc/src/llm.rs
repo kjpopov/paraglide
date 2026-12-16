@@ -35,7 +35,8 @@ impl Spec {
         };
         let (vendor, model) = s.split_once(':').context("model spec is vendor:model")?;
         anyhow::ensure!(route.is_none() || vendor == "openrouter", "+upstream works with openrouter: only");
-        let coords = coords.unwrap_or(if vendor == "gemini" { Coords::Norm1000 } else { Coords::Pixels });
+        // Gemini models point on a 0-1000 grid, whoever serves them (Google or OpenRouter).
+        let coords = coords.unwrap_or(if vendor == "gemini" || model.contains("gemini") { Coords::Norm1000 } else { Coords::Pixels });
         base_url(vendor)?;
         Ok(Self { vendor: vendor.into(), model: model.into(), coords, route })
     }
