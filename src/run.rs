@@ -1331,6 +1331,8 @@ mod tests {
         assert_eq!(parse_line("search \"latest deepseek model\""), Some((Cmd::Search("latest deepseek model".into()), false)));
         assert_eq!(parse_line("look \"play lo-fi music\" RISKY"), Some((Cmd::Look("play lo-fi music".into()), true)));
         assert_eq!(google_url("c++ news"), "https://www.google.com/search?q=c%2B%2B+news");
+        // A Linux desktop file id; Windows names apps by their Start menu shortcut.
+        #[cfg(target_os = "linux")]
         assert!(matches!(open_target("google-chrome"), Some(Target::App(_))) || open_target("google chrome").is_none());
         let u = crate::understand::parse("open \"https://www.youtube.com\"\nlook \"play lo-fi\"");
         assert_eq!(u.cmds.len(), 2);
