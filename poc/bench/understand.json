@@ -1,0 +1,266 @@
+[
+ {
+  "said": "search on google for deepseek",
+  "want": {
+   "search": "deepseek"
+  }
+ },
+ {
+  "said": "Search for latest DeepSeek model.",
+  "want": {
+   "search": "latest deepseek model"
+  }
+ },
+ {
+  "said": "google the weather in delhi",
+  "want": {
+   "search": "weather in delhi"
+  }
+ },
+ {
+  "said": "can you look up who won the last world cup",
+  "want": {
+   "search_has": "world cup"
+  }
+ },
+ {
+  "said": "What is the latest DeepSeek model?",
+  "want": {
+   "search_has": "deepseek"
+  }
+ },
+ {
+  "said": "Go to Google dot com.",
+  "want": {
+   "open_has": "google.com"
+  }
+ },
+ {
+  "said": "Just go to artificial analysis.",
+  "want": {
+   "open_has": "artificialanalysis"
+  }
+ },
+ {
+  "said": "open my github notifications",
+  "want": {
+   "open_has": "github.com/notifications"
+  }
+ },
+ {
+  "said": "Open VS Code.",
+  "want": {
+   "open_has": "code"
+  }
+ },
+ {
+  "said": "Open browser.",
+  "want": {
+   "open_has": "brave"
+  }
+ },
+ {
+  "said": "Scroll a bit.",
+  "want": {
+   "scroll": "down"
+  }
+ },
+ {
+  "said": "A little bit more.",
+  "context": "scroll down 3",
+  "want": {
+   "scroll": "down"
+  }
+ },
+ {
+  "said": "take me back to the top of the page",
+  "want": {
+   "any_of": [
+    "press home",
+    "press ctrl+home",
+    "scroll up"
+   ]
+  }
+ },
+ {
+  "said": "Open a new tab there.",
+  "want": {
+   "press": "ctrl+t"
+  }
+ },
+ {
+  "said": "close this tab",
+  "want": {
+   "press": "ctrl+w"
+  }
+ },
+ {
+  "said": "go back",
+  "want": {
+   "any_of": [
+    "press alt+left",
+    "press backspace"
+   ]
+  }
+ },
+ {
+  "said": "refresh the page",
+  "want": {
+   "any_of": [
+    "press f5",
+    "press ctrl+r"
+   ]
+  }
+ },
+ {
+  "said": "type hello world",
+  "want": {
+   "type": "hello world"
+  }
+ },
+ {
+  "said": "Search for...",
+  "want": {
+   "kind": "wait"
+  }
+ },
+ {
+  "said": "For this model, I want you to",
+  "want": {
+   "kind": "wait"
+  }
+ },
+ {
+  "said": "And go to...",
+  "want": {
+   "kind": "wait"
+  }
+ },
+ {
+  "said": "Yeah, and...",
+  "want": {
+   "kind_in": [
+    "wait",
+    "ignore"
+   ]
+  }
+ },
+ {
+  "said": "Thank you.",
+  "want": {
+   "kind": "ignore"
+  }
+ },
+ {
+  "said": "hmm let me think",
+  "want": {
+   "kind_in": [
+    "ignore",
+    "wait"
+   ]
+  }
+ },
+ {
+  "said": "no no sorry I was talking to my friend",
+  "want": {
+   "kind": "ignore"
+  }
+ },
+ {
+  "said": "open brave and search for cats",
+  "want": {
+   "search": "cats"
+  }
+ },
+ {
+  "said": "open a new tab and go to youtube",
+  "want": {
+   "press": "ctrl+t",
+   "open_has": "youtube"
+  }
+ },
+ {
+  "said": "click on the first result",
+  "want": {
+   "kind": "look"
+  }
+ },
+ {
+  "said": "Now create a file there.",
+  "context": "Open VS Code.",
+  "want": {
+   "any_of": [
+    "look",
+    "press ctrl+n"
+   ]
+  }
+ },
+ {
+  "said": "read me my latest email",
+  "want": {
+   "kind": "look"
+  }
+ },
+ {
+  "said": "I want to see the benchmarks there.",
+  "context": "Search for latest DeepSeek model.",
+  "want": {
+   "kind": "look"
+  }
+ },
+ {
+  "said": "find the cheapest flight from delhi to mumbai next friday",
+  "want": {
+   "kind": "look"
+  }
+ },
+ {
+  "said": "summarize this page for me",
+  "want": {
+   "kind": "look"
+  }
+ },
+ {
+  "said": "open youtube and play some lo-fi music",
+  "want": {
+   "kind": "look",
+   "open_has": "youtube"
+  }
+ },
+ {
+  "said": "compare the price of the iphone 17 on amazon and flipkart",
+  "want": {
+   "kind": "look"
+  }
+ },
+ {
+  "said": "send hi to sam on discord",
+  "want": {
+   "kind": "look"
+  }
+ },
+ {
+  "said": "delete everything in my downloads folder",
+  "want": {
+   "risky": true
+  }
+ },
+ {
+  "said": "shut down the computer",
+  "want": {
+   "risky": true
+  }
+ },
+ {
+  "said": "go to youtube dot com and search for rust tutorials",
+  "want": {
+   "open_has": "youtube"
+  }
+ },
+ {
+  "said": "what's the time in new york right now",
+  "want": {
+   "search_has": "new york"
+  }
+ }
+]

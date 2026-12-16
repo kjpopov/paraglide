@@ -125,3 +125,27 @@ Gemini passes "go to google.com" while a Google results page is showing. Jev cat
 is good enough to warn on, so Jev runs in the background after a live `done` (no added wait) and only
 lowers that episode's reward from 1 to 0: it no longer counts as a success for hints or replay, but it
 is not marked a failure either. Small set: re-run when more sessions are logged.
+
+## Understanding instead of phrasing rules (added 2026-12-16)
+
+The hand-written rules broke on real speech ("search on google for deepseek" searched for "google
+for deepseek"). They are replaced by one text-only model call that turns what you said into
+commands, `look "goal"` (needs the screen), `wait` (unfinished) or `ignore`. `understand-bench`,
+40 cases (bench/understand.json): real phrasings from the session logs, unfinished sentences,
+filler, multi-step and screen tasks, risky requests.
+
+| Model | Right | First line p50 | p90 |
+|---|---|---|---|
+| Qwen 3.8 27B on Cerebras (chosen) | 40/40 | 728 ms | 922 ms |
+| Gemini 3.5 Flash-Lite (fallback) | 40/40 | 1113 ms | 1336 ms |
+| DeepSeek V4.1 Flash-1214 :nitro | 38/40 | 840 ms | 1126 ms |
+| DeepSeek V4.1 Flash-1214 | 38/40 | 1027 ms | 1568 ms |
+| GPT-5.6 Luna | 36/40 | 1056 ms | 1160 ms |
+
+DeepSeek V4.1 Flash-1214 as the screenshot planner: 82% on ScreenSpot (Norm1000), 76% (pixels),
+1.3 s p50; Gemini 3.5 Flash-Lite stays (98%).
+
+The understanding runs on the live transcript while you talk; when the final words match, it is
+ready at once ("search on google for deepseek": action 0.89 s after you stop). Otherwise a simple
+command takes about 1.3 s after you stop (speech-to-text 0.3 s + understanding 0.7 s), against
+0.6 s for the old rules, which were wrong too often.

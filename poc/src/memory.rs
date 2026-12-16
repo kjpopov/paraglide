@@ -72,24 +72,6 @@ pub fn reward_for(how: &str) -> f32 {
     }
 }
 
-/// "that's wrong" -> Some(-1), "good job" -> Some(+1): feedback on the previous request, not a
-/// command. Only short sentences count, so "search for good restaurants" stays a request.
-pub fn feedback(said: &str) -> Option<f32> {
-    let w = words(said);
-    let s = format!(" {} ", w.join(" "));
-    if w.len() > 5 {
-        return None;
-    }
-    let bad = [" wrong ", " not that ", " didn t work ", " didnt work ", " doesn t work ", " bad ", " failed "];
-    let good = [" good ", " perfect ", " correct ", " that s right ", " thats right ", " well done ", " nice ", " great ", " it worked ", " that worked "];
-    if bad.iter().any(|b| s.contains(b)) {
-        Some(-1.0)
-    } else if good.iter().any(|g| s.contains(g)) && !s.contains(" not ") {
-        Some(1.0)
-    } else {
-        None
-    }
-}
 
 impl Memory {
     pub fn load() -> Result<Self> {
@@ -180,11 +162,11 @@ impl Memory {
             return None;
         }
         let wins = same.iter().rev().take_while(|e| e.reward > 0.0).filter(|e| e.steps == last.steps).count();
-        let safe = last.steps.first().is_some_and(|s| s.to_lowercase().starts_with("open "))
-            && last.steps.iter().all(|s| {
-                let l = s.to_lowercase();
-                !l.starts_with("click") && !l.ends_with("risky")
-            });
+        // Clicks depend on where things were on screen; risky steps always go through a model and a yes.
+        let safe = last.steps.iter().all(|s| {
+            let l = s.to_lowercase();
+            !l.starts_with("click") && !l.starts_with("look") && !l.ends_with("risky")
+        });
         (wins >= 2 && safe).then(|| last.steps.clone())
     }
 }
@@ -267,17 +249,11 @@ mod tests {
     }
 
     #[test]
-    fn hints_and_feedback() {
+    fn hints() {
         let m = mem(vec![ep(1, "open github in brave", &["click 1 2 \"GitHub\""], 1.0), ep(2, "open github in chrome", &["type \"x\""], -1.0)]);
         let h = m.hints("open github in brave please");
         assert!(h.contains("click \"GitHub\"") && !h.contains("1 2"), "{h}");
         assert!(h.contains("did NOT work"), "{h}");
-        assert_eq!(feedback("That's wrong."), Some(-1.0));
-        assert_eq!(feedback("Good job!"), Some(1.0));
-        assert_eq!(feedback("open github"), None);
-        assert_eq!(feedback("that is wrong"), Some(-1.0));
-        assert_eq!(feedback("no, that didn't work"), Some(-1.0));
-        assert_eq!(feedback("search for good restaurants near me"), None);
         assert!(similarity("search for cats", "search for cats please") >= 0.6);
     }
 }

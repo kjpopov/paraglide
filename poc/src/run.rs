@@ -21,7 +21,8 @@ use tokio::sync::mpsc::{unbounded_channel, UnboundedReceiver, UnboundedSender};
 use crate::accuracy::parse_point;
 use crate::latency::{wav_bytes, Local};
 use crate::llm::{Client, Coords, Spec};
-use crate::memory::{feedback, reward_for, Episode, Memory};
+use crate::memory::{reward_for, Episode, Memory};
+use crate::understand::Understood;
 use crate::portal::{named_keysym, state_dir, Desktop};
 
 const RATE: usize = 16_000;
@@ -31,12 +32,10 @@ const MIN_SPEECH_MS: u32 = 250; // shorter blips (coughs, clicks) are not reques
 const MAX_SPEECH: usize = RATE * 15;
 const PARTIAL_EVERY: usize = 16; // chunks (~0.5 s): transcribe what has been said so far
 /// Words that start a new command, so "open chrome and search for x" splits but "salt and pepper" doesn't.
-const VERBS: &[&str] = &["open", "launch", "start", "search", "google", "look", "go", "click", "type", "press", "scroll", "close", "find", "play", "show", "switch"];
 /// What Whisper tends to invent from noise or silence.
-const HALLUCINATIONS: &[&str] = &["thank you", "thanks for watching", "thank you for watching", "you", "bye", "subtitles by"];
-const MAX_TURNS: usize = 5;
+const MAX_TURNS: usize = 15;
 const MAX_COMMANDS: usize = 6; // per turn
-const MAX_TIME: Duration = Duration::from_secs(60);
+const MAX_TIME: Duration = Duration::from_secs(180);
 const MAX_EDGE: u32 = 1280;
 const RISKY_WORDS: &[&str] = &[
     "send", "delete", "remove", "erase", "move to trash", "pay", "purchase", "buy", "checkout", "place order",
@@ -45,7 +44,7 @@ const RISKY_WORDS: &[&str] = &[
 ];
 
 #[derive(Debug, Clone, PartialEq)]
-enum Cmd {
+pub(crate) enum Cmd {
     /// x, y in the planner's coordinate space for the screenshot it saw.
     Click { x: f64, y: f64, label: String },
     Type(String),
@@ -53,6 +52,10 @@ enum Cmd {
     Scroll(i32),
     Open(String),
     Done(String),
+    /// A web search in the browser (the query, not a URL).
+    Search(String),
+    /// Needs the screen: run the screenshot agent on this goal.
+    Look(String),
 }
 
 /// Text between the first pair of double quotes, if any.
@@ -77,46 +80,8 @@ fn scroll_steps(words: &[&str]) -> Option<i32> {
     Some(dir * words.get(2).and_then(|n| n.parse::<i32>().ok()).unwrap_or(5).clamp(1, 15))
 }
 
-/// Spoken scrolling: "scroll a bit", "let's go a bit down", "a little bit more", "scroll up 3".
-fn spoken_scroll(lower: &str) -> Option<i32> {
-    let w: Vec<&str> = lower.split(|c: char| !c.is_alphanumeric()).filter(|w| !w.is_empty()).collect();
-    let has = |x: &str| w.contains(&x);
-    let more_only = matches!(w.join(" ").as_str(), "more" | "a bit more" | "a little more" | "a little bit more" | "bit more" | "keep going" | "more down" | "further");
-    let scrollish = has("scroll") || more_only || (w.len() <= 6 && (has("down") || has("up")) && ["bit", "little", "more", "go", "page", "further"].iter().any(|x| has(x)));
-    if !scrollish {
-        return None;
-    }
-    let dir = if has("up") { -1 } else { 1 };
-    let n = w.iter().find_map(|x| x.parse::<i32>().ok()).unwrap_or(if has("bit") || has("little") { 3 } else { 5 });
-    Some(dir * n.clamp(1, 15))
-}
-
-/// Questions go straight to a search: "what is the latest deepseek model", "latest X", "how to Y".
-/// Not questions about the screen ("what is this", "what's on my screen").
-fn question_search(lower: &str) -> Option<String> {
-    let w: Vec<&str> = lower.split(|c: char| !c.is_alphanumeric() && c != '\'').filter(|w| !w.is_empty()).collect();
-    let first = *w.first()?;
-    let asks = matches!(first, "what" | "what's" | "whats" | "who" | "who's" | "when" | "where" | "which" | "why" | "latest")
-        || (first == "how" && w.get(1).is_some_and(|n| matches!(*n, "to" | "much" | "many" | "old" | "big" | "long" | "do" | "does")));
-    let about_screen = w.iter().any(|x| matches!(*x, "this" | "here" | "screen" | "page" | "my" | "these" | "that"));
-    (asks && !about_screen && w.len() >= 3).then(|| search_url(&format!("search for {}", w.join(" ")))).flatten()
-}
-
-/// Words a sentence doesn't end on: if a transcript stops here, you paused mid-request.
-const DANGLING: &[&str] = &[
-    "to", "for", "and", "the", "a", "an", "of", "with", "in", "on", "at", "or", "but", "then", "my", "your", "is", "are",
-    "want", "like", "so", "because", "about", "from", "into", "some", "can", "could",
-];
-
-/// "Search for...", "For this model, I want you to", "Yeah, and..." are not finished requests.
-fn incomplete(text: &str) -> bool {
-    let t = text.trim();
-    let last = t.split_whitespace().last().unwrap_or("").trim_matches(|c: char| !c.is_alphanumeric()).to_lowercase();
-    t.ends_with("...") || t.ends_with('…') || t.ends_with(',') || DANGLING.contains(&last.as_str())
-}
-
 /// One line of the planner's reply. Returns the command and the model's own RISKY flag.
-fn parse_line(line: &str) -> Option<(Cmd, bool)> {
+pub(crate) fn parse_line(line: &str) -> Option<(Cmd, bool)> {
     let line = line.trim().trim_start_matches(['-', '*', '`', ' ']).trim_end_matches('`').trim();
     let risky = line.to_lowercase().ends_with("risky");
     let line = if risky { line[..line.len() - 5].trim() } else { line };
@@ -133,99 +98,25 @@ fn parse_line(line: &str) -> Option<(Cmd, bool)> {
         "scroll" => Cmd::Scroll(scroll_steps(&words)?),
         "open" => Cmd::Open(rest(line)),
         "done" => Cmd::Done(rest(line)),
+        "search" => Cmd::Search(rest(line)),
+        "look" => Cmd::Look(rest(line)),
         _ => return None,
     };
     Some((cmd, risky))
 }
 
-/// "search for X", "google X", "look up X", also after "open the browser and ...": a Google
-/// results page, which usually shows the answer without visiting any site.
-fn search_url(said: &str) -> Option<String> {
-    let s = said.trim().trim_end_matches(['.', '!', '?', ',']).to_lowercase();
-    let leads = ["open the browser and ", "open the web browser and ", "open browser and ", "open google and ", "go to google and "];
-    let s = leads.iter().find_map(|l| s.strip_prefix(l)).unwrap_or(&s);
-    let ways = ["search the web for ", "search google for ", "search for ", "google for ", "look up ", "search ", "google "];
-    let q = ways.iter().find_map(|w| s.strip_prefix(w))?;
-    let q = [" on google", " in the browser", " on the web", " online"].iter().fold(q, |q, t| q.strip_suffix(t).unwrap_or(q)).trim();
-    if q.is_empty() {
-        return None;
-    }
+/// A Google results page usually shows the answer without visiting any site.
+fn google_url(q: &str) -> String {
     let enc: String = q
+        .trim()
         .bytes()
         .map(|b| match b {
-            b'a'..=b'z' | b'0'..=b'9' | b'-' | b'.' | b'_' => (b as char).to_string(),
+            b'a'..=b'z' | b'A'..=b'Z' | b'0'..=b'9' | b'-' | b'.' | b'_' => (b as char).to_string(),
             b' ' => "+".into(),
             _ => format!("%{b:02X}"),
         })
         .collect();
-    Some(format!("https://www.google.com/search?q={enc}"))
-}
-
-/// Split "open chrome and search for cats, then scroll down" into commands. A split happens only
-/// at "and" / "then" followed by a command word. Every clause but the last is complete.
-fn clauses(text: &str) -> Vec<String> {
-    let words: Vec<&str> = text.split_whitespace().collect();
-    let norm = |w: &str| w.trim_matches(|c: char| !c.is_alphanumeric()).to_lowercase();
-    let mut out = vec![Vec::new()];
-    let mut i = 0;
-    while i < words.len() {
-        let w = norm(words[i]);
-        let skip = match (w.as_str(), words.get(i + 1).map(|n| norm(n))) {
-            ("and", Some(n)) if n == "then" && words.get(i + 2).is_some_and(|v| VERBS.contains(&norm(v).as_str())) => 2,
-            ("and" | "then", Some(n)) if VERBS.contains(&n.as_str()) => 1,
-            _ => 0,
-        };
-        if skip > 0 && !out.last().unwrap().is_empty() {
-            out.push(Vec::new());
-            i += skip;
-            continue;
-        }
-        out.last_mut().unwrap().push(words[i]);
-        i += 1;
-    }
-    out.into_iter()
-        .map(|c| c.join(" ").trim().trim_end_matches(['.', ',', '!', '?']).to_string())
-        .filter(|c| !c.is_empty())
-        .collect()
-}
-
-fn same_words(a: &str, b: &str) -> bool {
-    let n = |s: &str| s.to_lowercase().split(|c: char| !c.is_alphanumeric()).filter(|w| !w.is_empty()).collect::<Vec<_>>().join(" ");
-    n(a) == n(b)
-}
-
-/// Simple requests that need no model: search, open X, scroll up/down [N], type X, press KEY[+KEY].
-fn fast_path(said: &str) -> Option<Cmd> {
-    if let Some(url) = search_url(said) {
-        return Some(Cmd::Open(url));
-    }
-    let said = said.trim().trim_end_matches(['.', '!', '?', ',']).trim();
-    let said = said.strip_prefix("please ").or(said.strip_prefix("Please ")).unwrap_or(said);
-    let lower = said.to_lowercase();
-    if let Some(url) = question_search(&lower) {
-        return Some(Cmd::Open(url));
-    }
-    if let Some(n) = spoken_scroll(&lower) {
-        return Some(Cmd::Scroll(n));
-    }
-    let words: Vec<&str> = lower.split_whitespace().collect();
-    // "go to github dot com": a website, opened directly (not "go to settings", which is in-app).
-    for lead in ["go to ", "goto ", "visit ", "navigate to ", "open up "] {
-        if let Some(site) = lower.strip_prefix(lead) {
-            if let Some(Target::Url(_)) = open_target(site) {
-                return Some(Cmd::Open(site.to_string()));
-            }
-        }
-    }
-    match *words.first()? {
-        "open" | "launch" | "start" if words.len() > 1 => {
-            let target = rest(said);
-            open_target(&target).map(|_| Cmd::Open(target))
-        }
-        "type" if words.len() > 1 => Some(Cmd::Type(rest(said))),
-        "press" if words.len() == 2 && keysyms(words[1]).is_some() => Some(Cmd::Press(words[1].to_string())),
-        _ => None,
-    }
+    format!("https://www.google.com/search?q={enc}")
 }
 
 fn keysyms(combo: &str) -> Option<Vec<i32>> {
@@ -537,8 +428,9 @@ struct Ctx<'a> {
     steps: Vec<String>,
     turns: u32,
     session: String,
-    /// The request being handled (for the messaging check).
+    /// The request being handled (for the messaging check), and the one before (context for understanding).
     request: String,
+    last: Option<String>,
     /// A background check of the last "done": (episode id, request, Jev's answer).
     check: Option<(u64, String, tokio::task::JoinHandle<Result<(bool, Duration)>>)>,
 }
@@ -580,9 +472,8 @@ impl Ctx<'_> {
     /// Whisper, then drop what it invents from noise. Returns (kept text, raw text, time).
     fn hear(&self, audio: &[f32]) -> Result<(String, String, Duration)> {
         let (raw, dt) = self.stt.transcribe(audio)?;
-        let norm = raw.to_lowercase().trim_matches(|c: char| !c.is_alphanumeric()).to_string();
-        // Noise and one-word fragments ("34.", "Breathe.") are not requests, unless it's a fast-path command.
-        let noise = norm.is_empty() || HALLUCINATIONS.contains(&norm.as_str()) || (norm.split_whitespace().count() < 2 && fast_path(&raw).is_none() && feedback(&raw).is_none());
+        // Whisper's own noise markers ("[BLANK_AUDIO]", "(wind)") have no words; the model judges the rest.
+        let noise = !raw.chars().any(char::is_alphanumeric) || (raw.trim().starts_with(['[', '(']) && raw.trim().ends_with([']', ')']));
         Ok((if noise { String::new() } else { raw.clone() }, raw, dt))
     }
 
@@ -695,7 +586,11 @@ impl Ctx<'_> {
                 };
                 std::thread::spawn(move || c.wait());
             }
-            Cmd::Done(_) => {}
+            Cmd::Search(q) => {
+                let mut c = Command::new("xdg-open").arg(google_url(q)).spawn()?;
+                std::thread::spawn(move || c.wait());
+            }
+            Cmd::Done(_) | Cmd::Look(_) => {}
         }
         Ok(())
     }
@@ -712,7 +607,7 @@ async fn agent(cx: &mut Ctx<'_>, client: &Client, spec: &Spec, said: &str, t0: I
     let turns = if cx.live { MAX_TURNS } else { 1 };
     for turn in 1..=turns {
         if t0.elapsed() > MAX_TIME {
-            println!("  stopped: 60 s limit");
+            println!("  stopped: {} s limit", MAX_TIME.as_secs());
             return Ok(("time_limit", String::new()));
         }
         let (jpeg, w, h) = screenshot(cx.d)?;
@@ -942,10 +837,13 @@ pub async fn run(args: &[String]) -> Result<()> {
         turns: 0,
         session,
         request: String::new(),
+        last: None,
         check: None,
     };
-    // Streaming: clauses of the utterance in progress that already ran, and the last partial's clauses.
-    let (mut utt, mut ran, mut last): (u64, usize, Vec<String>) = (0, 0, Vec::new());
+    // While you talk, the newest transcript is understood in the background (one call at a time),
+    // so the answer is usually ready when you stop. Commands that two understandings in a row agree
+    // on, with more coming after them, run before you finish.
+    let mut talk = Talk::default();
     // An unfinished sentence ("Search for...") waits here to be joined with what you say next.
     let mut held: Option<(String, Instant)> = None;
     println!("\nlistening: just speak, or type a command (q quits)");
@@ -969,7 +867,7 @@ pub async fn run(args: &[String]) -> Result<()> {
                 }
                 cx.req += 1;
                 log.event(cx.req, "typed", json!({"text": line}));
-                handle(&mut cx, &client, &spec, &line, Instant::now()).await;
+                handle(&mut cx, &client, &spec, &line, None, Instant::now()).await;
             }
             Event::Partial { id, audio } => {
                 // Only the newest partial matters; skip this one if more of the utterance is waiting.
@@ -982,22 +880,36 @@ pub async fn run(args: &[String]) -> Result<()> {
                 let (text, dt) = stt.transcribe(&audio)?;
                 println!("  ... {text}   ({} of speech, transcribed in {})", ms(Duration::from_secs_f64(audio.len() as f64 / RATE as f64)), ms(dt));
                 log.event(cx.req, "partial", json!({"utterance": id, "text": text, "audio_s": audio.len() as f64 / RATE as f64, "stt_ms": dt.as_millis() as u64}));
-                if id != utt {
-                    (utt, ran, last) = (id, 0, Vec::new());
+                if id != talk.utt {
+                    talk = Talk { utt: id, ..Default::default() };
                 }
-                // A clause runs while you keep talking once it is followed by another command and
-                // two transcripts in a row agree on it.
-                let now = clauses(&text);
-                while ran + 1 < now.len() && last.get(ran).is_some_and(|c| same_words(c, &now[ran])) {
-                    let clause = now[ran].clone();
-                    ran += 1;
-                    cx.req += 1;
-                    println!("  -> running while you talk: {clause:?}");
-                    log.event(cx.req, "clause", json!({"utterance": id, "text": clause, "while_speaking": true}));
-                    cx.utt = id;
-                    handle(&mut cx, &client, &spec, &clause, Instant::now()).await;
+                // A background understanding finished: run what it is sure of.
+                if talk.task.as_ref().is_some_and(|(_, h)| h.is_finished()) {
+                    let (t, h) = talk.task.take().unwrap();
+                    if let Ok(Ok(u)) = h.await {
+                        let lines: Vec<String> = u.cmds.iter().map(|(c, _)| format!("{c:?}")).collect();
+                        while !u.wait && !u.ignore && talk.ran.len() + 1 < u.cmds.len() && talk.prev.get(talk.ran.len()) == lines.get(talk.ran.len()) {
+                            let (cmd, flagged) = u.cmds[talk.ran.len()].clone();
+                            if flagged || matches!(cmd, Cmd::Look(_)) {
+                                break;
+                            }
+                            talk.ran.push(lines[talk.ran.len()].clone());
+                            cx.req += 1;
+                            cx.utt = id;
+                            println!("  -> running while you talk: {cmd:?}");
+                            log.event(cx.req, "early", json!({"utterance": id, "cmd": format!("{cmd:?}"), "partial": t}));
+                            if let Err(e) = cx.act(&format!("{cmd:?}"), &cmd, false, spec.coords, (1, 1), Instant::now()).await {
+                                println!("    failed: {e:#}");
+                            }
+                        }
+                        talk.prev = lines;
+                        talk.done = Some((t, u));
+                    }
                 }
-                last = now;
+                if talk.task.is_none() && talk.done.as_ref().is_none_or(|(t, _)| !same_text(t, &text)) {
+                    let (c, t, b, l) = (client.clone(), text.clone(), cx.browser.clone(), cx.last.clone());
+                    talk.task = Some((text.clone(), tokio::spawn(crate::understand::understand(c, t, b, l))));
+                }
             }
             Event::Spoken { id, audio, ended } => {
                 let (text, raw, stt) = cx.hear(&audio)?;
@@ -1006,35 +918,58 @@ pub async fn run(args: &[String]) -> Result<()> {
             Event::Heard { id, text: heard, raw, audio, ended, stt: dt } => {
                 cx.req += 1;
                 let waited = ended.elapsed().saturating_sub(dt);
-                let already = if id == utt { ran } else { 0 };
-                (utt, ran, last, cx.utt) = (0, 0, Vec::new(), 0);
+                let talked = std::mem::take(&mut talk);
+                cx.utt = 0;
                 let wav = log.save(format!("{:03}.wav", cx.req), &wav_bytes(&audio)?);
                 log.event(
                     cx.req,
                     "heard",
                     json!({"utterance": id, "text": heard, "raw": raw, "audio": wav, "audio_s": audio.len() as f64 / RATE as f64,
-                           "end_of_speech_wait_ms": waited.as_millis() as u64, "stt_ms": dt.as_millis() as u64, "clauses_already_run": already}),
+                           "end_of_speech_wait_ms": waited.as_millis() as u64, "stt_ms": dt.as_millis() as u64, "ran_while_talking": talked.ran.len()}),
                 );
-                // The clauses that already ran while you talked are skipped; the rest runs now.
-                let said = if already > 0 { clauses(&raw).get(already..).map(|c| c.join(" and ")).unwrap_or_default() } else { heard };
-                if said.is_empty() {
-                    if already == 0 {
-                        println!("  (ignored noise: {raw:?})");
-                    }
+                if heard.is_empty() {
+                    println!("  (ignored noise: {raw:?})");
                     continue;
                 }
                 let said = match held.take() {
-                    Some((before, at)) if at.elapsed() < Duration::from_secs(8) => format!("{} {said}", before.trim_end_matches(['.', ',', '…'])),
-                    _ => said,
+                    Some((before, at)) if at.elapsed() < Duration::from_secs(8) => format!("{} {heard}", before.trim_end_matches(['.', ',', '…'])),
+                    _ => heard,
                 };
-                if incomplete(&said) {
+                // The understanding of what you said: ready from while you talked if the words match.
+                let t_u = Instant::now();
+                let ready = match (talked.utt == id, talked.task, talked.done) {
+                    (true, Some((t, h)), _) if same_text(&t, &said) => h.await.ok().and_then(Result::ok),
+                    (true, _, Some((t, u))) if same_text(&t, &said) => Some(u),
+                    _ => None,
+                };
+                let early = ready.is_some();
+                let u = match ready {
+                    Some(u) => u,
+                    None => match crate::understand::understand(client.clone(), said.clone(), cx.browser.clone(), cx.last.clone()).await {
+                        Ok(u) => u,
+                        Err(e) => {
+                            println!("  could not understand it: {e:#}");
+                            log.event(cx.req, "error", json!({"error": format!("{e:#}")}));
+                            continue;
+                        }
+                    },
+                };
+                log.event(cx.req, "understood", json!({"text": said, "reply": u.raw, "wait_ms": t_u.elapsed().as_millis() as u64, "ready_while_talking": early}));
+                if u.wait {
                     println!("  ... waiting for the rest: {said:?}");
                     log.event(cx.req, "held", json!({"text": said}));
                     held = Some((said, Instant::now()));
                     continue;
                 }
-                println!("  heard: {said:?}   (end of speech +{} · speech-to-text {})", ms(waited), ms(dt));
-                handle(&mut cx, &client, &spec, &said, ended).await;
+                // Skip what already ran while you talked.
+                let mut u = u;
+                let skip = u.cmds.iter().zip(&talked.ran).take_while(|((c, _), r)| format!("{c:?}") == **r).count();
+                u.cmds.drain(..skip);
+                if skip > 0 && u.cmds.is_empty() {
+                    continue;
+                }
+                println!("  heard: {said:?}   (end of speech +{} · speech-to-text {} · understood +{}{})", ms(waited), ms(dt), ms(t_u.elapsed()), if early { ", while you talked" } else { "" });
+                handle(&mut cx, &client, &spec, &said, Some(u), ended).await;
                 println!("\nlistening: just speak, or type a command (q quits)");
             }
         }
@@ -1042,16 +977,103 @@ pub async fn run(args: &[String]) -> Result<()> {
     Ok(())
 }
 
-/// Run one request (fast path or screenshot agent) and log how it ended.
-async fn handle(cx: &mut Ctx<'_>, client: &Client, spec: &Spec, said: &str, t0: Instant) {
+/// Run commands in order; `look` hands over to the screenshot agent. Returns (looked, (how, summary)).
+async fn run_cmds(cx: &mut Ctx<'_>, client: &Client, spec: &Spec, cmds: Vec<(Cmd, bool)>, t0: Instant) -> (bool, (&'static str, String)) {
+    let n = cmds.len();
+    for (i, (cmd, flagged)) in cmds.into_iter().enumerate() {
+        if let Cmd::Look(goal) = &cmd {
+            println!("  screenshot agent: {goal:?}");
+            let r = agent(cx, client, spec, goal, t0).await.unwrap_or_else(|e| {
+                println!("  error: {e:#}");
+                cx.log.event(cx.req, "error", json!({"error": format!("{e:#}")}));
+                ("error", String::new())
+            });
+            return (true, r);
+        }
+        let line = format!("{cmd:?}");
+        match cx.act(&line, &cmd, flagged, spec.coords, (1, 1), t0).await {
+            Ok(true) => cx.steps.push(step_line(&cmd)),
+            Ok(false) => {}
+            Err(e) => {
+                println!("    failed: {e:#}");
+                return (false, ("error", String::new()));
+            }
+        }
+        // Let each step land before the next; a page or app that is opening needs longer.
+        if i + 1 < n {
+            let slow = matches!(cmd, Cmd::Open(_) | Cmd::Search(_)) || matches!(&cmd, Cmd::Press(k) if k.contains("enter"));
+            tokio::time::sleep(Duration::from_millis(if slow { 1500 } else { 150 })).await;
+        }
+    }
+    (false, ("done", String::new()))
+}
+
+/// A command as a planner line, for memory and replay.
+fn step_line(cmd: &Cmd) -> String {
+    match cmd {
+        Cmd::Click { x, y, label } => format!("click {x} {y} \"{label}\""),
+        Cmd::Type(t) => format!("type \"{t}\""),
+        Cmd::Press(k) => format!("press {k}"),
+        Cmd::Scroll(n) => format!("scroll {} {}", if *n > 0 { "down" } else { "up" }, n.abs()),
+        Cmd::Open(o) => format!("open \"{o}\""),
+        Cmd::Search(q) => format!("search \"{q}\""),
+        Cmd::Look(g) => format!("look \"{g}\""),
+        Cmd::Done(d) => format!("done \"{d}\""),
+    }
+}
+
+/// Same words, ignoring case and punctuation.
+fn same_text(a: &str, b: &str) -> bool {
+    crate::memory::words(a) == crate::memory::words(b)
+}
+
+/// The utterance in progress: its background understanding, the last finished one, and what ran early.
+#[derive(Default)]
+struct Talk {
+    utt: u64,
+    task: Option<(String, tokio::task::JoinHandle<Result<Understood>>)>,
+    done: Option<(String, Understood)>,
+    prev: Vec<String>,
+    ran: Vec<String>,
+}
+
+/// Run one request and log how it ended: replayed from memory, or understood (given, or asked
+/// for now) into direct commands, handing over to the screenshot agent at `look`.
+async fn handle(cx: &mut Ctx<'_>, client: &Client, spec: &Spec, said: &str, understood: Option<Understood>, t0: Instant) {
     (cx.steps, cx.turns, cx.request) = (Vec::new(), 0, said.to_string());
     cx.apply_check(false).await;
-    // "That's wrong" / "good job" is feedback on the previous request, not a command.
-    if let Some(r) = feedback(said) {
+    if cx.d.in_corner() {
+        println!("  mouse is in a corner (kill switch): move it away first");
+        cx.log.event(cx.req, "end", json!({"request": said, "how": "kill_switch_already_on"}));
+        return;
+    }
+    let replay = cx.memory.replay(said);
+    let u = match (&replay, understood) {
+        (Some(_), _) => Understood::default(),
+        (None, Some(u)) => u,
+        (None, None) => match crate::understand::understand(client.clone(), said.to_string(), cx.browser.clone(), cx.last.clone()).await {
+            Ok(u) => {
+                cx.log.event(cx.req, "understood", json!({"text": said, "reply": u.raw, "wait_ms": t0.elapsed().as_millis() as u64}));
+                u
+            }
+            Err(e) => {
+                println!("  could not understand it: {e:#}");
+                cx.log.event(cx.req, "error", json!({"error": format!("{e:#}")}));
+                return;
+            }
+        },
+    };
+    // "That's wrong" / "perfect" is a verdict on the previous request, not a command.
+    if let Some(r) = u.feedback {
         if let Some(req) = cx.memory.rescore_last(r, "said") {
             println!("  noted: {req:?} {}", if r > 0.0 { "worked" } else { "did not work" });
             cx.log.event(cx.req, "feedback", json!({"for": req, "reward": r}));
         }
+        return;
+    }
+    if u.ignore || u.wait || (replay.is_none() && u.cmds.is_empty()) {
+        println!("  (not a request: {said:?})");
+        cx.log.event(cx.req, "ignored", json!({"text": said}));
         return;
     }
     // Saying the same thing again right after it "finished" means it didn't work.
@@ -1061,55 +1083,25 @@ async fn handle(cx: &mut Ctx<'_>, client: &Client, spec: &Spec, said: &str, t0: 
             cx.log.event(cx.req, "feedback", json!({"for": req, "reward": -1.0, "why": "rephrased"}));
         }
     }
-    if cx.d.in_corner() {
-        println!("  mouse is in a corner (kill switch): move it away first");
-        cx.log.event(cx.req, "end", json!({"request": said, "how": "kill_switch_already_on"}));
-        return;
-    }
-    let (route, (how, summary)) = if let Some(cmd) = fast_path(said) {
-        println!("  fast path -> {cmd:?}   (+{})", ms(t0.elapsed()));
-        let r = cx.act(said, &cmd, false, spec.coords, (1, 1), t0).await;
-        if let Err(e) = &r {
-            println!("    failed: {e:#}");
-        }
-        ("fast_path", (if r.is_ok() { "done" } else { "error" }, String::new()))
-    } else if let Some(steps) = cx.memory.replay(said) {
-        // Worked at least twice the same way: replay it without asking the model.
+    let (route, (how, summary)) = if let Some(steps) = replay {
+        // Worked at least twice the same way: replay it without asking any model.
         println!("  learned (no model) -> {}   (+{})", steps.join(" / "), ms(t0.elapsed()));
-        let mut how = "done";
-        for step in &steps {
-            let Some((cmd, flagged)) = parse_line(step) else { continue };
-            match cx.act(step, &cmd, flagged, spec.coords, (1, 1), t0).await {
-                Ok(true) => cx.steps.push(step.clone()),
-                Ok(false) => {}
-                Err(e) => {
-                    println!("    failed: {e:#}");
-                    how = "error";
-                    break;
-                }
-            }
-            // Let each step land; an app or page that is opening needs longer.
-            let wait = if matches!(cmd, Cmd::Open(_)) || step.to_lowercase().contains("enter") { 1500 } else { 150 };
-            tokio::time::sleep(Duration::from_millis(wait)).await;
-        }
-        ("learned", (how, String::new()))
+        let cmds = steps.iter().filter_map(|s| parse_line(s)).collect();
+        ("learned", run_cmds(cx, client, spec, cmds, t0).await.1)
     } else {
-        println!("  screenshot agent: {said:?}");
-        let r = agent(cx, client, spec, said, t0).await;
-        ("agent", r.unwrap_or_else(|e| {
-            println!("  error: {e:#}");
-            cx.log.event(cx.req, "error", json!({"error": format!("{e:#}")}));
-            ("error", String::new())
-        }))
+        println!("  understood -> {}   (+{})", u.cmds.iter().map(|(c, _)| format!("{c:?}")).collect::<Vec<_>>().join(" / "), ms(t0.elapsed()));
+        let (looked, r) = run_cmds(cx, client, spec, u.cmds, t0).await;
+        (if looked { "agent" } else { "direct" }, r)
     };
     println!("  total {}", ms(t0.elapsed()));
     let total_ms = t0.elapsed().as_millis() as u64;
     cx.log.event(cx.req, "end", json!({"request": said, "route": route, "how": how, "summary": summary, "total_ms": total_ms, "steps": cx.steps}));
     // Only live runs teach anything (in dry-run nothing happened on screen).
-    if cx.live && route != "fast_path" {
+    cx.last = Some(said.to_string());
+    if cx.live {
         let id = unix_ms();
         // A second look at the screen, in the background: a wrong "done" must not teach the loop.
-        if how == "done" {
+        if how == "done" && route == "agent" {
             if let Ok((jpeg, _, _)) = screenshot(cx.d) {
                 let (client, request, summary) = (client.clone(), said.to_string(), summary.clone());
                 let h = tokio::spawn(async move { crate::verify::verify_done(&client, "jev", &request, &summary, &jpeg).await });
@@ -1146,30 +1138,15 @@ mod tests {
     }
 
     #[test]
-    fn fast_path_rules() {
-        assert_eq!(fast_path("Scroll down."), Some(Cmd::Scroll(5)));
-        assert_eq!(fast_path("type Hello world."), Some(Cmd::Type("Hello world".into())));
-        assert_eq!(fast_path("Press Enter."), Some(Cmd::Press("enter".into())));
-        assert_eq!(fast_path("open github dot com"), Some(Cmd::Open("github dot com".into())));
-        assert_eq!(fast_path("press the big button"), None);
-        assert_eq!(fast_path("Scroll a bit."), Some(Cmd::Scroll(3)));
-        assert_eq!(fast_path("Let's go a bit down."), Some(Cmd::Scroll(3)));
-        assert_eq!(fast_path("A little bit more."), Some(Cmd::Scroll(3)));
-        assert_eq!(fast_path("scroll up 3"), Some(Cmd::Scroll(-3)));
-        assert_eq!(fast_path("Go to Google dot com."), Some(Cmd::Open("google dot com".into())));
-        assert_eq!(fast_path("go to settings"), None);
-        assert_eq!(fast_path("What is the latest DeepSeek model?"), Some(Cmd::Open("https://www.google.com/search?q=what+is+the+latest+deepseek+model".into())));
-        assert_eq!(fast_path("what is this button"), None);
-        assert!(incomplete("Search for...") && incomplete("For this model, I want you to") && incomplete("Yeah, and..."));
-        assert!(!incomplete("Scroll down.") && !incomplete("close that") && !incomplete("But where are you?"));
+    fn commands_and_urls() {
         assert_eq!(parse_line("scroll down 300"), Some((Cmd::Scroll(15), false)));
-        assert_eq!(clauses("Open Chrome and search for cats, then scroll down."), vec!["Open Chrome", "search for cats,", "scroll down"].iter().map(|c| c.trim_end_matches(',').to_string()).collect::<Vec<_>>());
-        assert_eq!(clauses("search for salt and pepper recipes"), vec!["search for salt and pepper recipes".to_string()]);
-        assert_eq!(clauses("open brave and then go to github"), vec!["open brave".to_string(), "go to github".to_string()]);
-        assert_eq!(fast_path("Search for the latest DeepSeek model."), Some(Cmd::Open("https://www.google.com/search?q=the+latest+deepseek+model".into())));
-        assert_eq!(fast_path("open the browser and search for c++ news"), Some(Cmd::Open("https://www.google.com/search?q=c%2B%2B+news".into())));
+        assert_eq!(parse_line("search \"latest deepseek model\""), Some((Cmd::Search("latest deepseek model".into()), false)));
+        assert_eq!(parse_line("look \"play lo-fi music\" RISKY"), Some((Cmd::Look("play lo-fi music".into()), true)));
+        assert_eq!(google_url("c++ news"), "https://www.google.com/search?q=c%2B%2B+news");
         assert!(matches!(open_target("google-chrome"), Some(Target::App(_))) || open_target("google chrome").is_none());
-        assert_eq!(fast_path("click the search box"), None);
+        let u = crate::understand::parse("open \"https://www.youtube.com\"\nlook \"play lo-fi\"");
+        assert_eq!(u.cmds.len(), 2);
+        assert!(crate::understand::parse("wait").wait && crate::understand::parse("bad").feedback == Some(-1.0));
     }
 
     #[test]
