@@ -6,6 +6,7 @@ mod latency;
 mod memory;
 mod routing;
 mod run;
+mod verify;
 mod llm;
 mod portal;
 
@@ -23,6 +24,7 @@ async fn main() -> Result<()> {
         Some("run") => run::run(&args[1..]).await,
         Some("stats") => memory::stats(),
         Some("routing") => routing::run(&args[1..]).await,
+        Some("verify-bench") => verify::bench(&args[1..]).await,
         Some("split") => latency::split(&args[1..]),
         Some("models") => {
             for id in llm::Client::new()?.models(args.get(1).map_or("groq", String::as_str)).await? {

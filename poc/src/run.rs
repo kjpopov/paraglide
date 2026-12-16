@@ -518,9 +518,46 @@ struct Ctx<'a> {
     steps: Vec<String>,
     turns: u32,
     session: String,
+    /// The request being handled (for the messaging check).
+    request: String,
+    /// A background check of the last "done": (episode id, request, Jev's answer).
+    check: Option<(u64, String, tokio::task::JoinHandle<Result<(bool, Duration)>>)>,
+}
+
+/// Words that make Enter or a Send button deliver a message to someone.
+const MESSAGING: &[&str] = &["chat", "message", "send", "reply", "email", "mail", "dm", "text", "tweet", "post", "comment", "tell", "ping"];
+
+/// In a request to message someone, Enter or clicking Send sends it: ask first.
+fn sends_message(request: &str, cmd: &Cmd) -> bool {
+    let req = crate::memory::words(request);
+    let about = req.iter().any(|w| MESSAGING.contains(&w.as_str()));
+    let sends = match cmd {
+        Cmd::Press(k) => k.to_lowercase().contains("enter"),
+        Cmd::Click { label, .. } => label.to_lowercase().contains("send"),
+        _ => false,
+    };
+    about && sends
 }
 
 impl Ctx<'_> {
+    /// Apply the background done-check if it has finished (or wait for it when `wait`).
+    async fn apply_check(&mut self, wait: bool) {
+        let Some((_, _, h)) = &self.check else { return };
+        if !wait && !h.is_finished() {
+            return;
+        }
+        let (id, request, h) = self.check.take().unwrap();
+        let verdict = match tokio::time::timeout(Duration::from_secs(5), h).await {
+            Ok(Ok(Ok(v))) => v,
+            _ => return,
+        };
+        self.log.event(self.req, "done_check", json!({"for": request, "done": verdict.0, "ms": ms(verdict.1)}));
+        if !verdict.0 {
+            println!("  check: the screen may not show {request:?} done (not counted as a success)");
+            self.memory.rescore(id, 0.0, "jev: screen does not show it done");
+        }
+    }
+
     /// Whisper, then drop what it invents from noise. Returns (kept text, raw text, time).
     fn hear(&self, audio: &[f32]) -> Result<(String, String, Duration)> {
         let (raw, dt) = self.stt.transcribe(audio)?;
@@ -588,7 +625,7 @@ impl Ctx<'_> {
     /// Risk check, then run one command (or print it in dry-run), and log it.
     /// `size` is the screenshot the coordinates refer to.
     async fn act(&mut self, line: &str, cmd: &Cmd, flagged: bool, coords: Coords, size: (u32, u32), t0: Instant) -> Result<bool> {
-        let risky = is_risky(cmd, flagged);
+        let risky = is_risky(cmd, flagged) || sends_message(&self.request, cmd);
         let mut confirmed = Value::Null;
         if risky {
             println!("  ! risky: {cmd:?}{}", if flagged { " (flagged by the model)" } else { "" });
@@ -883,6 +920,8 @@ pub async fn run(args: &[String]) -> Result<()> {
         steps: Vec::new(),
         turns: 0,
         session,
+        request: String::new(),
+        check: None,
     };
     // Streaming: clauses of the utterance in progress that already ran, and the last partial's clauses.
     let (mut utt, mut ran, mut last): (u64, usize, Vec<String>) = (0, 0, Vec::new());
@@ -901,6 +940,7 @@ pub async fn run(args: &[String]) -> Result<()> {
             Event::Typed(line) => {
                 let line = line.trim().to_string();
                 if matches!(line.as_str(), "q" | "quit" | "exit") {
+                    cx.apply_check(true).await;
                     break;
                 }
                 if line.is_empty() {
@@ -983,7 +1023,8 @@ pub async fn run(args: &[String]) -> Result<()> {
 
 /// Run one request (fast path or screenshot agent) and log how it ended.
 async fn handle(cx: &mut Ctx<'_>, client: &Client, spec: &Spec, said: &str, t0: Instant) {
-    (cx.steps, cx.turns) = (Vec::new(), 0);
+    (cx.steps, cx.turns, cx.request) = (Vec::new(), 0, said.to_string());
+    cx.apply_check(false).await;
     // "That's wrong" / "good job" is feedback on the previous request, not a command.
     if let Some(r) = feedback(said) {
         if let Some(req) = cx.memory.rescore_last(r, "said") {
@@ -1045,8 +1086,17 @@ async fn handle(cx: &mut Ctx<'_>, client: &Client, spec: &Spec, said: &str, t0: 
     cx.log.event(cx.req, "end", json!({"request": said, "route": route, "how": how, "summary": summary, "total_ms": total_ms, "steps": cx.steps}));
     // Only live runs teach anything (in dry-run nothing happened on screen).
     if cx.live && route != "fast_path" {
+        let id = unix_ms();
+        // A second look at the screen, in the background: a wrong "done" must not teach the loop.
+        if how == "done" {
+            if let Ok((jpeg, _, _)) = screenshot(cx.d) {
+                let (client, request, summary) = (client.clone(), said.to_string(), summary.clone());
+                let h = tokio::spawn(async move { crate::verify::verify_done(&client, "jev", &request, &summary, &jpeg).await });
+                cx.check = Some((id, said.to_string(), h));
+            }
+        }
         cx.memory.record(Episode {
-            id: unix_ms(),
+            id,
             request: said.to_string(),
             route: route.into(),
             how: how.into(),
@@ -1105,6 +1155,8 @@ mod tests {
     fn risk_check() {
         assert!(is_risky(&Cmd::Click { x: 0.0, y: 0.0, label: "Send".into() }, false));
         assert!(is_risky(&Cmd::Press("shift+delete".into()), false));
+        assert!(sends_message("Chat with Sam", &Cmd::Press("enter".into())));
+        assert!(!sends_message("go to google.com", &Cmd::Press("enter".into())));
         assert!(is_risky(&Cmd::Scroll(1), true));
         assert!(!is_risky(&Cmd::Click { x: 0.0, y: 0.0, label: "Search".into() }, false));
     }

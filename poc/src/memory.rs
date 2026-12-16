@@ -135,6 +135,16 @@ impl Memory {
         Some(request)
     }
 
+    /// Lower an episode's reward (never raises it: a rephrase's -1 stays -1).
+    pub fn rescore(&mut self, id: u64, reward: f32, why: &str) {
+        if let Some(e) = self.episodes.iter_mut().find(|e| e.id == id) {
+            if reward < e.reward {
+                e.reward = reward;
+                self.write(&Line::Feedback { feedback_for: id, reward, why: why.into() });
+            }
+        }
+    }
+
     /// A new request that rephrases the previous one soon after it ended means that one failed.
     pub fn rephrase_of_last(&self, said: &str, now_ms: u64) -> bool {
         self.episodes.last().is_some_and(|e| {

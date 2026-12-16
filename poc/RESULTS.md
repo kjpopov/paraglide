@@ -108,3 +108,20 @@ Findings:
 3. **VAD:** Silero via `silero-vad-crs`, with a 300 ms silence threshold to start (200 ms for fast-path matches).
 4. **Wayland:** the portal route works (question 1).
 5. **Not Groq for vision.** Its only vision model can't click accurately, and the free tier's daily token limit is too small.
+
+## Checking "done" (added 2026-12-16)
+
+The planner says `done` too easily: "Let us DeepSeek model" (a mishearing) ended on a sign-in page and was
+scored a success. Test set: the final screenshot of 24 real live requests that ended in `done`, labelled
+by hand (16 really done, 8 not: wrong page, wrong search words, still loading, misheard). `verify-bench`.
+
+| Checker | Right | Failures missed | False alarms | p50 |
+|---|---|---|---|---|
+| Jev (choice, screenshot in state) | 18/24 | 1 | 5 | 1063 ms |
+| Gemini 3.5 Flash-Lite | 18/24 | 4 | 2 | 1682 ms |
+| Claude Haiku 5.5 | 15/24 | 0 | 9 | 1399 ms |
+
+Gemini passes "go to google.com" while a Google results page is showing. Jev catches those. No checker
+is good enough to warn on, so Jev runs in the background after a live `done` (no added wait) and only
+lowers that episode's reward from 1 to 0: it no longer counts as a success for hints or replay, but it
+is not marked a failure either. Small set: re-run when more sessions are logged.

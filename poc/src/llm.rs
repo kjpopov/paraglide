@@ -82,6 +82,7 @@ pub fn key(vendor: &str) -> Result<String> {
     }
 }
 
+#[derive(Clone)]
 pub struct Client {
     http: reqwest::Client,
 }
@@ -245,7 +246,7 @@ impl Client {
     }
 
     /// Any Jev request (text state): returns the `answers` object and the latency.
-    pub async fn jev(&self, model: &str, state: &str, questions: Value) -> Result<(Value, Duration)> {
+    pub async fn jev(&self, model: &str, state: impl serde::Serialize, questions: Value) -> Result<(Value, Duration)> {
         let body = json!({"model": model, "state": state, "questions": questions});
         let (resp, t) = self.post("jev", "decisions", |r| r.json(&body)).await?;
         let v: Value = resp.json().await?;
