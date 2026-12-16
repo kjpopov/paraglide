@@ -24,13 +24,13 @@ the screen goes to a screenshot agent that looks, acts and checks.
 It's an open alternative to voice computer-use agents like OpenAI's Skydive, and isn't
 affiliated with OpenAI. Linux first (GNOME on Wayland), Windows as a preview, macOS later.
 
-**Website: [priyanshusaini105.github.io/Paraglide](https://priyanshusaini105.github.io/Paraglide/)** ·
+**Website: [priyanshusaini105.github.io/paraglide](https://priyanshusaini105.github.io/paraglide/)** ·
 **Status: public beta (v0.1).** Every design choice is backed by a measurement in
 [bench/RESULTS.md](bench/RESULTS.md).
 
 ## Download
 
-Builds for Linux and Windows are on the [releases page](https://github.com/priyanshusaini105/Paraglide/releases).
+Builds for Linux and Windows are on the [releases page](https://github.com/priyanshusaini105/paraglide/releases).
 Unpack one, then in that folder:
 
 1. Download the speech model into `models/`:
@@ -95,7 +95,7 @@ Needs Rust, PipeWire, WebKitGTK 4.1, a Vulkan GPU driver (for local speech-to-te
 [OpenRouter](https://openrouter.ai) key.
 
 ```sh
-git clone https://github.com/priyanshusaini105/Paraglide && cd Paraglide
+git clone https://github.com/priyanshusaini105/paraglide && cd Paraglide
 cp .env.example .env                      # then fill in OPENROUTER_API_KEY
 curl -L -o models/ggml-small.bin https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-small.bin
 cargo run --release -- ui                 # the window, dry-run: shows what it would do
