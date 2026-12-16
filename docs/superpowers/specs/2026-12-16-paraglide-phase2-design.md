@@ -7,6 +7,21 @@ Phase 1 (the proof of concept) answers which planner model, which speech-to-text
 
 ## Goals (Phase 2)
 
+0. **Jev-first routing** *(user decision, 2026-12-16, backed by `poc/RESULTS.md`)*. Each request takes the cheapest route that can do it correctly:
+
+   | Route | When | Measured / estimated end of speech → action |
+   |---|---|---|
+   | 1. Fast-path rules | simple commands ("scroll down", "press enter", "open Firefox") | ~0.85 s |
+   | 2. **Jev choice** over the accessibility element list, text only | one target named in words ("click the search box", "close this tab"); 12/12 correct, ~620 ms per decision | ~1.5 s |
+   | 3. **Jev box** on the screenshot | one named target, but no usable element list; text targets 25/25, icons 17/25, ~1.0 s | ~1.9 s |
+   | 4. LLM planner chain (GPT-5.6 Luna or Gemini 3.5 Flash-Lite, streamed) | multi-step tasks, typing composed text, icon-only targets, answers | ~2.2 s |
+
+   - A Jev choice question first classifies the request into one of these routes. It runs in parallel with route 1's rule match, so the classification is free when the rules hit.
+   - Jev also answers every quick yes/no check: risk (the safety gate), whether the request is complete (endpointing), whether the step is done, and whether the plan is out of date.
+   - Jev's box confidence does **not** predict misses (Phase 1), so it is never used to skip a check. After a route-3 click, the step-done check verifies the result, and on failure the request moves to route 4.
+   - Jev runs through OpenRouter's Decisions API (`typesafe/jev-1.14`, same key as the planner). A direct TypeSafe key is optional and saves the OpenRouter hop.
+   - Image input is an "early feature" at TypeSafe, so route 3 stays behind a setting until it has proven itself in daily use.
+
 1. Hold a hotkey, speak a request, let go. Paraglide plans and performs it on the real desktop: click, type, keys, scroll, open apps and URLs.
 2. **Fast path for simple commands:** "open Chrome", "scroll down", "press enter", "go back", "type …" and similar are matched by rules and run in about 1 ms with no model call. They still go through the safety gate and the mode.
 3. **Short end-of-speech wait:** a Silero VAD endpoint, with the silence threshold chosen in Phase 1. A fast-path match ends the request at once.
@@ -21,7 +36,7 @@ Phase 1 (the proof of concept) answers which planner model, which speech-to-text
 
 ## Non-goals (Phase 2, deferred)
 
-- Jev for anything beyond the risk check; change-gated capture; Background mode (Phase 3)
+- Change-gated capture; Background mode (Phase 3)
 - Acting before the user stops talking, streaming partial transcripts, an on-screen companion or overlay, spoken replies, batch clicking (Phase 3)
 - Realtime models and continuous video (Phase 4)
 - Multi-display acting: Phase 2 captures and acts on the **primary display only**
@@ -96,7 +111,7 @@ Each turn lists the target app's elements as `#N role "name" [x y w h]`. The exe
 
 1. **Deny:** typed text that looks like a destructive shell command (`rm -rf`, `sudo`, `curl … | sh`, `format`, `del /s`, …). The command is skipped and the model is told.
 2. **Always confirm:** quit and close shortcuts (cmd+q, cmd+w, alt+f4, ctrl+w), file deletion (cmd+backspace, shift+delete), send shortcuts (cmd/ctrl+enter), typed text that contains a newline, and any pointer action whose **label** contains a risk word (send, delete, remove, pay, buy, purchase, submit, post, confirm, sign in, password; English only in Phase 2).
-3. **Jev risk score** (optional; only when a Jev key is configured). Text only: the command, its label and the task. A score ≥ 0.6 means confirm. On a timeout (400 ms) or network failure, fall back to rules 1–2. A **malformed reply means confirm**. *(Builder call:)*
+3. **Jev risk score** (always on; Jev is core in Phase 2). Text only: the command, its label and the task. A score ≥ 0.6 means confirm. On a timeout (400 ms) or network failure, fall back to rules 1–2. A **malformed reply means confirm**. *(Builder call:)*
    - Jev runs only for acting lines that rules 1–2 didn't already deny or confirm.
    - Each request **starts the moment the line is parsed**, so it overlaps with the planner still writing instead of adding up line by line.
    - Before building, verify the request format against TypeSafe's official docs. If it can't be verified, rule 3 is dropped from Phase 2 and moves to Phase 3.

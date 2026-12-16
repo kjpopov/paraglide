@@ -29,8 +29,8 @@ Every phase is committed to git as it goes.
 | Phase | What | Detail |
 |---|---|---|
 | **1. Proof of concept** | Settle the risks that could sink the project, with numbers | this document |
-| **2. The 20% that gives 80%** | Push to talk, fast path, short VAD, everything warm, accessibility element tables, streamed commands, safety gate + Stop, small window, **Linux + Windows** | [phase 2 design](2026-12-16-paraglide-phase2-design.md) |
-| **3. The rest** | Jev decisions beyond risk, change-gated capture, Background mode, streaming partial transcripts and acting before the user finishes speaking (safe actions only), on-screen cursor, batch clicking (300/min), spoken replies, X11 + KDE polish, **macOS**, installers | written after Phase 2 |
+| **2. The 20% that gives 80%** | **Jev-first routing** (rules → Jev choice over the element list → Jev box → LLM chain), always-open mic, fast path, short VAD, everything warm, accessibility element tables, streamed commands, safety gate + Stop, small window, **Linux + Windows** | [phase 2 design](2026-12-16-paraglide-phase2-design.md) |
+| **3. The rest** | Change-gated capture, Background mode, streaming partial transcripts and acting before the user finishes speaking (safe actions only), on-screen cursor, batch clicking (300/min), spoken replies, X11 + KDE polish, **macOS**, installers | written after Phase 2 |
 | **4. Improvement and innovation** | Realtime mode (audio and screen straight into Gemini Live / OpenAI Realtime) for Skydive parity, then beyond: local/private models, saved routines, other agents driving Paraglide, … | written after Phase 3 |
 
 Testing happens on the Linux dev machine (GNOME 50.5, Wayland, Ryzen 5 5600H, RTX 2050 4 GB) and a Windows 11 VM *(user decision)*.
