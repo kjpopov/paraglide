@@ -1,5 +1,5 @@
 //! OpenAI-compatible chat client for any vendor, plus key lookup.
-//! Keys come from the environment or the GNOME keyring (secret-tool), never from files.
+//! Keys come from the environment (or a gitignored .env loaded into it), or the GNOME keyring (secret-tool).
 
 use std::time::{Duration, Instant};
 
@@ -63,7 +63,7 @@ pub fn key(vendor: &str) -> Result<String> {
     match out {
         Ok(o) if o.status.success() && !o.stdout.is_empty() => Ok(String::from_utf8(o.stdout)?.trim().to_string()),
         _ => bail!(
-            "no key for {vendor}: set {var}, or store it once with\n  secret-tool store --label='Paraglide {vendor}' service paraglide provider {vendor}"
+            "no key for {vendor}: add {var}=... to Paraglide/.env, or store it once with\n  secret-tool store --label='Paraglide {vendor}' service paraglide provider {vendor}"
         ),
     }
 }

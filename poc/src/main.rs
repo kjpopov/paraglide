@@ -9,6 +9,8 @@ use anyhow::{bail, Result};
 
 #[tokio::main]
 async fn main() -> Result<()> {
+    // Keys: environment first, then the nearest .env (searched upward), then the keyring.
+    let _ = dotenvy::dotenv();
     let args: Vec<String> = std::env::args().skip(1).collect();
     match args.first().map(String::as_str) {
         Some("portal") => portal::selftest(&args[1..]).await,
