@@ -5,3 +5,39 @@
 {"bbox":[204.0,205.0,86.0,84.0],"hit":false,"image":"screenspot/pc_8834317b-7d08-40f1-9036-40743aba5d70.png","instruction":"open local disk E","ms":350,"point":[393.0,232.0],"reply":"click 393 232"}
 {"bbox":[2279.0,397.0,267.0,31.0],"hit":false,"image":"screenspot/pc_js1st2.png","instruction":"click to restart the computer","ms":351,"point":[2362.0,456.0],"reply":"click 1181 228"}
 {"bbox":[0.0,0.0,79.0,84.0],"hit":true,"image":"screenspot/pc_f9867d85-5680-44ac-9bea-23acf5c9cc71.png","instruction":"open the recycle bin","ms":237,"point":[38.0,55.0],"reply":"click 38 55"}
+{"bbox":[520.0,349.0,184.0,50.0],"hit":false,"image":"screenspot/pc_45480159-6b1b-4528-9109-dab1905c62b7.png","instruction":"check file colors","ms":524,"point":[468.8015625,278.746875],"reply":"click 333 198"}
+{"bbox":[0.0,459.0,260.0,41.0],"hit":true,"image":"screenspot/pc_c00e575a-fa2d-47c7-83cc-9f4e99f15720.png","instruction":"restart the computer","ms":507,"point":[62.0,483.0],"reply":"click 62 483"}
+{"bbox":[792.0,13.0,156.0,65.0],"hit":true,"image":"screenspot/pc_17904586-d58c-4f1d-8c1e-6a6697353b14.png","instruction":"sign in","ms":463,"point":[948.0,42.0],"reply":"click 948 42"}
+{"bbox":[407.0,771.0,127.0,41.0],"hit":false,"image":"screenspot/pc_41147eb1-3e27-4aa0-b9f9-71363b9be5c9.png","instruction":"switch to 20 size font","ms":495,"point":[642.5859375,701.3671875],"reply":"click 481 525"}
+{"bbox":[296.0,157.0,124.0,37.0],"hit":false,"image":"screenspot/pc_b1f1df2a-6c3d-40f9-ac70-dea7925c85dc.png","instruction":"set up onedrive","ms":268,"point":[548.0,390.0],"reply":"click 548 390"}
+{"bbox":[351.0,571.0,363.0,44.0],"hit":false,"image":"screenspot/pc_ec085abc-591d-4dcc-830c-defddc958f47.png","instruction":"buy betterdisplay pro","ms":612,"point":[413.471875,462.5859375],"reply":"click 362 405"}
+{"bbox":[390.0,183.0,304.0,248.0],"hit":false,"image":"screenspot/pc_05f0185e-a291-4e4c-a777-ffb2c46037c6.png","instruction":"adjust light rotation","ms":1119,"point":[543.0,143.0],"reply":"click 543 143"}
+{"bbox":[205.0,1342.0,814.0,66.0],"hit":false,"image":"screenspot/pc_c2ffa4d3-4cf7-4813-986d-d741f1260c4c.png","instruction":"choose apple chancery","ms":740,"point":[461.9765625,1085.9796875],"reply":"click 345 811"}
+{"bbox":[1024.0,444.0,212.0,186.0],"hit":false,"image":"screenspot/pc_514bf9d5-ca63-4d33-94cb-dc1b11994199.png","instruction":"switch to alerts mode","ms":779,"point":[889.4390625000001,440.74375000000003],"reply":"click 783 388"}
+{"bbox":[906.0,181.0,109.0,34.0],"hit":false,"image":"screenspot/pc_j6tmln.png","instruction":"install LXD app","ms":921,"point":[934.0,112.0],"reply":"click 467 56"}
+{"bbox":[501.0,124.0,212.0,246.0],"hit":false,"image":"screenspot/pc_b313a50d-ac5e-4189-beb9-3f5ceb67e536.png","instruction":"open paper named flamingo","ms":555,"point":[478.63125,175.021875],"reply":"click 402 147"}
+{"bbox":[1.0,100.0,450.0,64.0],"hit":false,"image":"screenspot/pc_dc199113-7c34-4cc2-85cb-e9b552b87b05.png","instruction":"open gallery","ms":543,"point":[110.1015625,99.7390625],"reply":"click 85 77"}
+{"bbox":[283.0,60.0,42.0,67.0],"hit":false,"image":"screenspot/pc_70f27c18-7de8-4445-b6fe-202fa17bbe04.png","instruction":"click to choose shapes","ms":559,"point":[365.0,95.0],"reply":"click 365 95"}
+{"bbox":[18.0,104.0,405.0,57.0],"hit":false,"image":"screenspot/pc_1d6fb8dc-8ba5-4c0d-a532-188e5d579686.png","instruction":"search in app store","ms":1099,"point":[166.853125,87.325],"reply":"click 107 56"}
+{"bbox":[6.0,397.0,249.0,39.0],"hit":true,"image":"screenspot/pc_f2244f33-a9c9-44e7-bacb-3e51f72d619e.png","instruction":"adjust the volume","ms":693,"point":[135.0,400.0],"reply":"click 135 400"}
+{"bbox":[354.0,809.0,241.0,49.0],"hit":false,"image":"screenspot/pc_09fff6da-5dd8-4288-a0e7-f503273c1908.png","instruction":"create a new document","ms":385,"point":[365.7921875,624.21875],"reply":"click 293 500"}
+{"bbox":[358.0,65.0,127.0,61.0],"hit":false,"image":"screenspot/pc_71e8f8bd-7ff0-4846-ada6-ce337a0f5ebc.png","instruction":"switch to design","ms":727,"point":[722.015625,75.28125],"reply":"click 422 44"}
+{"bbox":[607.0,8.0,349.0,36.0],"hit":true,"image":"screenspot/pc_133ac2cd-3eb3-4d45-be35-255a83831f97.png","instruction":"search for local files","ms":321,"point":[818.0,26.0],"reply":"click 818 26"}
+{"bbox":[555.0,18.0,79.0,67.0],"hit":false,"image":"screenspot/pc_857c0a8b-5f0f-4d6a-966f-789b594622c9.png","instruction":"terminate this process","ms":575,"point":[467.6484375,39.259375],"reply":"click 405 34"}
+{"bbox":[720.0,3.0,56.0,79.0],"hit":false,"image":"screenspot/pc_65c6ab58-5f56-4a53-a65d-5e88511bbe0f.png","instruction":"search in macos user guide","ms":1206,"point":[706.0,38.0],"reply":"click 706 38"}
+{"bbox":[797.0,128.0,50.0,37.0],"hit":false,"image":"screenspot/pc_8g2jf6.png","instruction":"adjust font color","ms":413,"point":[1058.0,140.0],"reply":"click 529 70"}
+{"bbox":[916.0,13.0,44.0,39.0],"hit":false,"image":"screenspot/pc_83462e63-b0cd-4921-9d19-8a534ed445c7.png","instruction":"click the \"settings and more\" button","ms":373,"point":[973.0,35.0],"reply":"click 973 35"}
+{"bbox":[884.0,175.0,161.0,44.0],"hit":false,"image":"screenspot/pc_0205fe68-a787-4651-8cfa-495802d6beb6.png","instruction":"adjust the left indent","ms":404,"point":[1166.3,345.075],"reply":"click 872 258"}
+{"bbox":[0.0,498.0,348.0,42.0],"hit":false,"image":"screenspot/pc_e650b1a7-a1e4-4cb4-a2f0-a50f04ce9925.png","instruction":"click the search bar","ms":361,"point":[160.0,541.0],"reply":"click 160 541"}
+{"bbox":[1.0,360.0,1475.0,51.0],"hit":false,"image":"screenspot/pc_141ec1f5-ccf8-42f0-8b0b-8aba284ce81a.png","instruction":"check the google chrome app","ms":1770,"point":[57.734375,685.884375],"reply":"click 50 594"}
+{"bbox":[553.0,1688.0,88.0,81.0],"hit":false,"image":"screenspot/pc_u77zz1.png","instruction":"open the map app","ms":645,"point":[1282.5,1332.0],"reply":"click 570 592"}
+{"bbox":[515.0,864.0,66.0,56.0],"hit":false,"image":"screenspot/pc_7b437f7a-8819-467b-b5a6-96e8588f15a2.png","instruction":"view in youtube","ms":574,"point":[449.0,743.0],"reply":"click 449 743"}
+{"bbox":[962.0,544.0,39.0,44.0],"hit":false,"image":"screenspot/pc_050e2feb-60bf-401e-b6b0-28c0fe490347.png","instruction":"rotate left","ms":591,"point":[813.0,435.0],"reply":"click 813 435"}
+{"bbox":[1800.0,1558.0,44.0,52.0],"hit":false,"image":"screenspot/pc_33eb9249-4ee4-4752-9541-8466efda3845.png","instruction":"zoom out","ms":684,"point":[1415.559375,1261.6593750000002],"reply":"click 883 787"}
+{"bbox":[1025.0,106.0,78.0,56.0],"hit":false,"image":"screenspot/pc_63a274e4-38e1-4a50-a102-33b31aee3a62.png","instruction":"add a recipient","ms":533,"point":[933.0,121.0],"reply":"click 933 121"}
+{"bbox":[560.0,555.0,120.0,30.0],"hit":false,"image":"screenspot/pc_57bf0c6a-5cdb-43c9-a807-7b1d83f5ab08.png","instruction":"click get start","ms":517,"point":[643.0,591.0],"reply":"click 643 591"}
+{"bbox":[840.0,11.0,42.0,37.0],"hit":false,"image":"screenspot/pc_e18b4420-34da-4d60-889e-924a76fb5094.png","instruction":"open the favourites","ms":657,"point":[448.0,494.0],"reply":"click 448 494"}
+{"bbox":[910.0,78.0,44.0,34.0],"hit":false,"image":"screenspot/pc_ede36f9b-1154-4f76-b7f8-c15d7d3f9b6e.png","instruction":"close this window","ms":255,"point":[965.0,96.0],"reply":"click 965 96"}
+{"bbox":[308.0,203.0,81.0,84.0],"hit":true,"image":"screenspot/pc_4392332d-683f-4746-bbb2-e9287d9cdae0.png","instruction":"set the second photo as wallpaper","ms":353,"point":[372.0,247.0],"reply":"click 372 247"}
+{"bbox":[328.0,1.0,75.0,66.0],"hit":true,"image":"screenspot/pc_e5c3f9ae-de8d-4457-8bdc-7c0aba699f38.png","instruction":"select input method","ms":379,"point":[369.0,22.0],"reply":"click 369 22"}
+{"bbox":[1880.0,10.0,81.0,84.0],"hit":false,"image":"screenspot/pc_6d0b3e39-872b-48ec-b894-0490106eb629.png","instruction":"share this page","ms":1766,"point":[1496.875,37.5],"reply":"click 958 24"}

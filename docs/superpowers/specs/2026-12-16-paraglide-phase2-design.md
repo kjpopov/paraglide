@@ -10,13 +10,14 @@ Phase 1 (the proof of concept) answers which planner model, which speech-to-text
 1. Hold a hotkey, speak a request, let go. Paraglide plans and performs it on the real desktop: click, type, keys, scroll, open apps and URLs.
 2. **Fast path for simple commands:** "open Chrome", "scroll down", "press enter", "go back", "type …" and similar are matched by rules and run in about 1 ms with no model call. They still go through the safety gate and the mode.
 3. **Short end-of-speech wait:** a Silero VAD endpoint, with the silence threshold chosen in Phase 1. A fast-path match ends the request at once.
-4. **Everything warm:** the screen is captured continuously in the background, so a fresh frame is ready when the request arrives. HTTP connections to the STT and planner providers stay open. Each command runs as soon as its line arrives.
-5. **Accessibility element tables** (AT-SPI on Linux, UI Automation on Windows): the planner can act on `#N` elements instead of guessing pixels. Pixel clicks remain for apps with thin accessibility.
-6. Typed requests work too: from the app window and from the CLI (`paraglide run --text "..."`).
-7. Runs on **Linux** (GNOME 48+ and KDE 6+ on Wayland, plus X11) and **Windows 10/11** from one Rust codebase. **macOS comes in Phase 3** *(user decision: testing happens on Linux and a Windows VM, so macOS waits until it can be tested rather than shipping untested)*. The platform traits are shaped so macOS slots in without touching the core.
-8. Any OpenAI-compatible provider, chosen with one `vendor:model` string.
-9. Safe by default: dry-run is the default mode, Stop always works, and actions that cannot be undone ask first.
-10. Speed is measured all the time: every request logs its timings, and `paraglide bench` prints p50/p95.
+4. **Microphone always open** *(user decision, 2026-12-16)*: the mic stream opens when Paraglide starts and stays open. Push to talk only marks which audio counts; it never opens or closes the device. Phase 1 found that a Bluetooth headset needs **1.3–1.9 s** to start delivering audio after the mic opens, which is more than every model step combined. Audio outside a push-to-talk window stays in a short in-memory ring buffer (about 1 s of pre-roll, so the first syllable isn't clipped) and is never sent or stored. Trade-off to show the user: on Bluetooth, an open mic keeps the headset in its call profile, so music and video play in lower, mono quality while Paraglide runs. Settings offers "use the built-in mic while a Bluetooth headset plays audio" as the fix.
+5. **Everything warm:** the screen is captured continuously in the background, so a fresh frame is ready when the request arrives. HTTP connections to the STT and planner providers stay open. Each command runs as soon as its line arrives.
+6. **Accessibility element tables** (AT-SPI on Linux, UI Automation on Windows): the planner can act on `#N` elements instead of guessing pixels. Pixel clicks remain for apps with thin accessibility.
+7. Typed requests work too: from the app window and from the CLI (`paraglide run --text "..."`).
+8. Runs on **Linux** (GNOME 48+ and KDE 6+ on Wayland, plus X11) and **Windows 10/11** from one Rust codebase. **macOS comes in Phase 3** *(user decision: testing happens on Linux and a Windows VM, so macOS waits until it can be tested rather than shipping untested)*. The platform traits are shaped so macOS slots in without touching the core.
+9. Any OpenAI-compatible provider, chosen with one `vendor:model` string.
+10. Safe by default: dry-run is the default mode, Stop always works, and actions that cannot be undone ask first.
+11. Speed is measured all the time: every request logs its timings, and `paraglide bench` prints p50/p95.
 
 ## Non-goals (Phase 2, deferred)
 

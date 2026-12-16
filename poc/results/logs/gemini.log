@@ -1,1 +1,5 @@
-............x..........x.
+............x..........x...x...xx.....x...........  gemini:gemini-3.5-flash-lite
+
+| model | coords | hit rate | median miss distance | latency p50 / p95 | tokens in / out per click | errors |
+|---|---|---|---|---|---|---|
+| `gemini:gemini-3.5-flash-lite` | Norm1000 | **88%** (icon 21/25, text 23/25) | 8 px | 4130 / 5903 ms | 1175 / 9 | 0 |

@@ -1,4 +1,15 @@
 xx.xxx.xx.xxxxxxxxxxx..xxx.xxx.xxxxxxxxxxx.xxxxxx.  openrouter:qwen/qwen3.8-27b+cerebras
 xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx  openrouter:google/gemini-3.5-flash-lite
 xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx  openrouter:google/gemini-3.8-flash
-.....x....
+.....x.............x....x.xx.x.xx..xx..x.x..xxxx.x  openrouter:bytedance/ui-tars-1.5-7b
+..................................................  openrouter:anthropic/claude-haiku-5.5
+............................x......x..x......x....  openrouter:openai/gpt-5.6-luna
+
+| model | coords | hit rate | median miss distance | latency p50 / p95 | tokens in / out per click | errors |
+|---|---|---|---|---|---|---|
+| `openrouter:qwen/qwen3.8-27b+cerebras` | Pixels | **18%** (icon 4/25, text 5/25) | 224 px | 1152 / 1818 ms | 969 / 9 | 0 |
+| `openrouter:google/gemini-3.5-flash-lite` | Norm1000 | **0%** (icon 0/25, text 0/25) | NaN px | NaN / NaN ms | 0 / 0 | 50 |
+| `openrouter:google/gemini-3.8-flash` | Norm1000 | **0%** (icon 0/25, text 0/25) | NaN px | NaN / NaN ms | 0 / 0 | 50 |
+| `openrouter:bytedance/ui-tars-1.5-7b` | Pixels | **66%** (icon 11/25, text 22/25) | 24 px | 1282 / 1643 ms | 1239 / 12 | 0 |
+| `openrouter:anthropic/claude-haiku-5.5` | Pixels | **100%** (icon 25/25, text 25/25) | 3 px | 1784 / 2517 ms | 1290 / 8 | 0 |
+| `openrouter:openai/gpt-5.6-luna` | Pixels | **92%** (icon 21/25, text 25/25) | 4 px | 1380 / 1917 ms | 1154 / 9 | 0 |
