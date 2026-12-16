@@ -30,6 +30,9 @@ const CHUNK: usize = 512; // Silero's 32 ms window
 const END_SILENCE_MS: u32 = 300; // question 3: no request was cut off at 300 ms
 const MIN_SPEECH_MS: u32 = 250; // shorter blips (coughs, clicks) are not requests
 const MAX_SPEECH: usize = RATE * 15;
+/// Quiet this long and the request is probably over: transcribe and understand it now, while the
+/// VAD waits out the rest of END_SILENCE_MS. If no more speech comes, that transcript is final.
+const SETTLE_MS: u32 = 64;
 const PARTIAL_EVERY: usize = 16; // chunks (~0.5 s): transcribe what has been said so far
 /// Words that start a new command, so "open chrome and search for x" splits but "salt and pepper" doesn't.
 /// What Whisper tends to invent from noise or silence.
@@ -210,8 +213,9 @@ fn is_risky(cmd: &Cmd, flagged: bool) -> bool {
 
 enum Event {
     Typed(String),
-    /// What has been said so far in utterance `id`, while it is still going.
-    Partial { id: u64, audio: Vec<f32> },
+    /// What has been said so far in utterance `id`, while it is still going. `settled`: sent as a
+    /// silence begins (SETTLE_MS in), so it likely holds the whole request.
+    Partial { id: u64, audio: Vec<f32>, settled: bool },
     /// A whole utterance cut out by the VAD. `ended` is when the speech stopped (before the silence wait).
     Spoken { id: u64, audio: Vec<f32>, ended: Instant },
     /// An utterance already transcribed while another request was running (it interrupts it).
@@ -229,8 +233,8 @@ impl Listener {
     }
 
     fn start(tx: UnboundedSender<Event>) -> Result<Self> {
-        // For tests: POC_MIC_WAV=file.wav plays a 16 kHz mono recording in real time instead of the mic.
-        let mut child = match std::env::var("POC_MIC_WAV") {
+        // For tests: PARAGLIDE_MIC_WAV=file.wav plays a 16 kHz mono recording in real time instead of the mic.
+        let mut child = match std::env::var("PARAGLIDE_MIC_WAV") {
             Ok(wav) => Command::new("sh")
                 .args(["-c", "ffmpeg -loglevel error -re -i \"$0\" -af apad=pad_dur=3 -f s16le -ar 16000 -ac 1 -", &wav])
                 .stdout(Stdio::piped())
@@ -254,6 +258,7 @@ impl Listener {
             let mut before: VecDeque<Vec<f32>> = VecDeque::new(); // the 320 ms before speech starts
             let mut utterance: Vec<f32> = Vec::new();
             let (mut speaking, mut speech_ms, mut quiet_ms, mut id, mut chunks) = (false, 0u32, 0u32, 0u64, 0usize);
+            let mut settled = false;
             while let Ok(n) = out.read(&mut buf) {
                 if n == 0 {
                     break;
@@ -272,7 +277,7 @@ impl Listener {
                             before.pop_front();
                         }
                         if p > 0.5 {
-                            (speaking, speech_ms, quiet_ms, chunks) = (true, 32, 0, 0);
+                            (speaking, speech_ms, quiet_ms, chunks, settled) = (true, 32, 0, 0, false);
                             id += 1;
                             utterance = before.drain(..).flatten().collect();
                         }
@@ -281,12 +286,16 @@ impl Listener {
                     utterance.extend_from_slice(&chunk);
                     chunks += 1;
                     if chunks % PARTIAL_EVERY == 0 && speech_ms >= 300 && quiet_ms == 0 {
-                        let _ = tx.send(Event::Partial { id, audio: utterance.clone() });
+                        let _ = tx.send(Event::Partial { id, audio: utterance.clone(), settled: false });
                     }
                     if p > 0.5 {
-                        (speech_ms, quiet_ms) = (speech_ms + 32, 0);
+                        (speech_ms, quiet_ms, settled) = (speech_ms + 32, 0, false);
                     } else if p < 0.35 {
                         quiet_ms += 32;
+                    }
+                    if !settled && quiet_ms >= SETTLE_MS && quiet_ms < END_SILENCE_MS && speech_ms >= 300 {
+                        settled = true;
+                        let _ = tx.send(Event::Partial { id, audio: utterance.clone(), settled: true });
                     }
                     if quiet_ms >= END_SILENCE_MS || utterance.len() >= MAX_SPEECH {
                         speaking = false;
@@ -883,7 +892,7 @@ pub async fn run(args: &[String]) -> Result<()> {
                 log.event(cx.req, "typed", json!({"text": line}));
                 handle(&mut cx, &client, &spec, &line, None, Instant::now()).await;
             }
-            Event::Partial { id, audio } => {
+            Event::Partial { id, audio, settled } => {
                 // Only the newest partial matters; skip this one if more of the utterance is waiting.
                 while let Ok(e) = cx.events.try_recv() {
                     cx.pending.push_back(e);
@@ -891,11 +900,23 @@ pub async fn run(args: &[String]) -> Result<()> {
                 if cx.pending.iter().any(|e| matches!(e, Event::Partial { id: i, .. } | Event::Spoken { id: i, .. } if *i == id)) {
                     continue;
                 }
-                let (text, dt) = stt.transcribe(&audio)?;
-                println!("  ... {text}   ({} of speech, transcribed in {})", ms(Duration::from_secs_f64(audio.len() as f64 / RATE as f64)), ms(dt));
-                log.event(cx.req, "partial", json!({"utterance": id, "text": text, "audio_s": audio.len() as f64 / RATE as f64, "stt_ms": dt.as_millis() as u64}));
+                let (heard, raw, dt) = cx.hear(&audio)?;
+                println!("  ... {heard}   ({} of speech, transcribed in {}{})", ms(Duration::from_secs_f64(audio.len() as f64 / RATE as f64)), ms(dt), if settled { ", silence began" } else { "" });
+                log.event(cx.req, "partial", json!({"utterance": id, "text": heard, "audio_s": audio.len() as f64 / RATE as f64, "stt_ms": dt.as_millis() as u64, "settled": settled}));
                 if id != talk.utt {
                     talk = Talk { utt: id, ..Default::default() };
+                }
+                if heard.is_empty() {
+                    continue;
+                }
+                // Understand what will be compared at the end: a held start plus this.
+                let text = joined(&held, &heard);
+                if settled {
+                    talk.settled = Some((audio.len(), heard, raw));
+                    // Likely the whole request: understand it now, replacing an older guess.
+                    if talk.task.as_ref().is_some_and(|(t, _)| !same_text(t, &text)) {
+                        talk.task.take().unwrap().1.abort();
+                    }
                 }
                 // A background understanding finished: run what it is sure of.
                 if talk.task.as_ref().is_some_and(|(_, h)| h.is_finished()) {
@@ -926,7 +947,13 @@ pub async fn run(args: &[String]) -> Result<()> {
                 }
             }
             Event::Spoken { id, audio, ended } => {
-                let (text, raw, stt) = cx.hear(&audio)?;
+                // Transcribed when the silence began and nothing said since: that text is final.
+                let since = RATE * (END_SILENCE_MS - SETTLE_MS + 64) as usize / 1000;
+                let reuse = talk.settled.take().filter(|(n, ..)| talk.utt == id && audio.len().saturating_sub(*n) <= since);
+                let (text, raw, stt) = match reuse {
+                    Some((_, text, raw)) => (text, raw, Duration::ZERO),
+                    None => cx.hear(&audio)?,
+                };
                 cx.pending.push_front(Event::Heard { id, text, raw, audio, ended, stt });
             }
             Event::Heard { id, text: heard, raw, audio, ended, stt: dt } => {
@@ -945,10 +972,8 @@ pub async fn run(args: &[String]) -> Result<()> {
                     println!("  (ignored noise: {raw:?})");
                     continue;
                 }
-                let said = match held.take() {
-                    Some((before, at)) if at.elapsed() < Duration::from_secs(8) => format!("{} {heard}", before.trim_end_matches(['.', ',', '…'])),
-                    _ => heard,
-                };
+                let said = joined(&held, &heard);
+                held = None;
                 // The understanding of what you said: ready from while you talked if the words match.
                 let t_u = Instant::now();
                 let ready = match (talked.utt == id, talked.task, talked.done) {
@@ -1045,10 +1070,20 @@ fn same_text(a: &str, b: &str) -> bool {
 #[derive(Default)]
 struct Talk {
     utt: u64,
+    /// The transcript taken as the silence began: (audio length, text, raw).
+    settled: Option<(usize, String, String)>,
     task: Option<(String, tokio::task::JoinHandle<Result<Understood>>)>,
     done: Option<(String, Understood)>,
     prev: Vec<String>,
     ran: Vec<String>,
+}
+
+/// An unfinished sentence held from just before ("search for...") joined with what came next.
+fn joined(held: &Option<(String, Instant)>, heard: &str) -> String {
+    match held {
+        Some((before, at)) if at.elapsed() < Duration::from_secs(8) => format!("{} {heard}", before.trim_end_matches(['.', ',', '…'])),
+        _ => heard.to_string(),
+    }
 }
 
 /// Run one request and log how it ended: replayed from memory, or understood (given, or asked

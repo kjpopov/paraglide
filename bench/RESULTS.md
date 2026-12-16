@@ -175,3 +175,22 @@ waited for that request to finish (p90 12.6 s); that is fixed.
 Flash attention's differences go both ways ("DeepSeek" right where standard heard "DeepSeq",
 "VS Gold" where standard got "VS Code"), so it halves the time at about the same accuracy.
 Cutting the window is not worth its errors.
+
+## Understanding while you talk
+
+The background understanding used to start from the last mid-speech partial transcript, which
+usually missed your last word, so its text rarely matched what you finally said and the model was
+asked again after you stopped. Now a transcript is also taken 64 ms into each silence: it is
+understood at once (overlapping the 300 ms end-of-speech wait), and when nothing more is said it
+is the final transcript too, so speech-to-text doesn't run again.
+
+Replaying 12 of the saved requests through the mic path (`PARAGLIDE_MIC_WAV`, dry run):
+
+| | Before | After |
+|---|---|---|
+| Understanding ready when you stop | 5/13 | 11/13 |
+| End of speech to commands known, p50 | 1178 ms | 1036 ms |
+| Final speech-to-text pass | every request (~145 ms) | skipped in 11/13 |
+
+What's left is mostly the model call itself (~0.7 s on Cerebras), which can only start once the
+words are known.
