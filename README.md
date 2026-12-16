@@ -39,6 +39,8 @@ Unpack one, then in that folder:
 2. Set your OpenRouter API key (see [Your API key](#your-api-key) below).
 3. Run `paraglide` (or `paraglide.exe`) from that folder: the window opens in dry run.
    `paraglide ui --live` really clicks and types.
+4. Something not working? `paraglide doctor` checks the speech model, your key (and whether it's
+   over its spending limit), the microphone and the desktop, and says how to fix what's missing.
 
 - **Linux** (GNOME on Wayland) needs PipeWire, WebKitGTK 4.1 and a Vulkan GPU driver.
   Built on Ubuntu 24.04.

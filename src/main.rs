@@ -10,6 +10,7 @@ mod ui;
 mod understand;
 mod verify;
 mod desktop;
+mod doctor;
 mod llm;
 #[cfg(target_os = "linux")]
 mod portal;
@@ -48,6 +49,7 @@ async fn main() -> Result<()> {
         Some("latency") => latency::run(&args[1..]).await,
         Some("run") => run::run(&args[1..]).await,
         Some("stats") => memory::stats(),
+        Some("doctor") => doctor::run().await,
         Some("agent-replay") => run::agent_replay(&args[1..]).await,
         Some("routing") => routing::run(&args[1..]).await,
         Some("understand-bench") => understand::bench(&args[1..]).await,
@@ -60,7 +62,7 @@ async fn main() -> Result<()> {
             }
             Ok(())
         }
-        _ => bail!("usage: paraglide ui [--live] | run [--live] [--planner vendor:model] [--whisper base|small] | stats | portal [--click X Y] | accuracy vendor:model ... | latency [--stt a,b] [--planner a,b] [--endpoint MS] | split [take.wav] | routing [--llm a,b] [--repeats N] | models vendor"),
+        _ => bail!("usage: paraglide ui [--live] | doctor | run [--live] [--planner vendor:model] [--whisper base|small] | stats | portal [--click X Y] | accuracy vendor:model ... | latency [--stt a,b] [--planner a,b] [--endpoint MS] | split [take.wav] | routing [--llm a,b] [--repeats N] | models vendor"),
     }
 }
 

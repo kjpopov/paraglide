@@ -330,6 +330,14 @@ impl Client {
     }
 
     /// Model ids the vendor lists (to pick candidates).
+    /// OpenRouter's view of the key: (spent, limit) in dollars; limit None = no limit.
+    pub async fn openrouter_credit(&self) -> Result<(f64, Option<f64>)> {
+        let resp = self.http.get("https://openrouter.ai/api/v1/key").bearer_auth(key("openrouter")?).send().await?;
+        anyhow::ensure!(resp.status().is_success(), "OpenRouter refused the key ({})", resp.status());
+        let v: Value = resp.json().await?;
+        Ok((v["data"]["usage"].as_f64().unwrap_or(0.0), v["data"]["limit"].as_f64()))
+    }
+
     pub async fn models(&self, vendor: &str) -> Result<Vec<String>> {
         let v: Value = self
             .http
