@@ -37,6 +37,39 @@ fn token_path() -> std::path::PathBuf {
 }
 
 impl Desktop {
+    /// Push-to-talk: bind a "Hold to talk" shortcut through the desktop's GlobalShortcuts portal
+    /// (Ctrl+Space unless you change it in the desktop's keyboard settings); `held` follows it.
+    /// If the desktop can't, the mic stays open, as without push-to-talk.
+    pub fn watch_talk_key(held: &'static std::sync::atomic::AtomicBool) {
+        use std::sync::atomic::Ordering::Relaxed;
+        std::thread::spawn(move || {
+            let run = async {
+                use ashpd::desktop::global_shortcuts::{GlobalShortcuts, NewShortcut};
+                use futures_util::StreamExt;
+                let gs = GlobalShortcuts::new().await?;
+                let session = gs.create_session(Default::default()).await?;
+                let talk = NewShortcut::new("talk", "Hold to talk to Paraglide").preferred_trigger("CTRL+space");
+                gs.bind_shortcuts(&session, &[talk], None, Default::default()).await?.response()?;
+                let (mut down, mut up) = (gs.receive_activated().await?, gs.receive_deactivated().await?);
+                loop {
+                    tokio::select! {
+                        Some(_) = down.next() => held.store(true, Relaxed),
+                        Some(_) = up.next() => held.store(false, Relaxed),
+                        else => break,
+                    }
+                }
+                drop(session);
+                anyhow::Ok(())
+            };
+            let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().expect("runtime");
+            if let Err(e) = rt.block_on(run) {
+                held.store(true, Relaxed);
+                eprintln!("push-to-talk unavailable ({e:#}); the mic stays open");
+                crate::run::ui_send(serde_json::json!({"event": "settings_error", "error": format!("Push-to-talk isn't available on this desktop ({e:#}); the mic stays open.")}));
+            }
+        });
+    }
+
     /// The session the agent uses: pointer position from cursor metadata (for the kill switch).
     pub async fn start() -> Result<Self> {
         Self::open(CursorMode::METADATA).await.context("portal session (approve the GNOME dialog the first time)")

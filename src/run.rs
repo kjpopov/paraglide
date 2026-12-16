@@ -433,7 +433,10 @@ impl Listener {
                     if chunk.iter().any(|s| s.abs() > 0.002) {
                         sig.store(true, Ordering::Relaxed); // above about -54 dBFS: a live mic
                     }
-                    let chunk = if SPEAKING.load(Ordering::Relaxed) { vec![0.0; chunk.len()] } else { chunk };
+                    // Deaf while it speaks (its own voice), and with push-to-talk while the key is up.
+                    let deaf = SPEAKING.load(Ordering::Relaxed)
+                        || (crate::settings::PTT.load(Ordering::Relaxed) && !crate::settings::HELD.load(Ordering::Relaxed));
+                    let chunk = if deaf { vec![0.0; chunk.len()] } else { chunk };
                     let Ok(p) = vad.forward_chunk(&chunk) else { continue };
                     if !speaking {
                         before.push_back(chunk);
@@ -1197,6 +1200,7 @@ pub async fn run(args: &[String]) -> Result<()> {
                "live": live, "screen": [d.logical.0, d.logical.1], "end_silence_ms": END_SILENCE_MS, "version": env!("CARGO_PKG_VERSION")}),
     );
     crate::settings::LIVE.store(live, Ordering::Relaxed);
+    crate::settings::init();
     ui_send(crate::settings::snapshot());
 
     let (tx, mut events) = unbounded_channel();

@@ -105,9 +105,13 @@ Cerebras, Gemini, OpenAI, Anthropic) are optional and set the same way with thei
 (`GROQ_API_KEY`, ...). Models on your own machine need no key: `--planner ollama:qwen3.5-vl`,
 `lmstudio:MODEL`, or `local:MODEL` for any OpenAI-compatible server at `PARAGLIDE_BASE_URL`.
 
-**Other settings**, in `.env` or the environment: `PARAGLIDE_SPEAK=1` speaks answers aloud on your
-computer (the mic ignores it while it talks), and `PARAGLIDE_LANGUAGE=hi` (or `es`, `fr`, `auto`,
-...) sets the language you speak.
+**Other settings** are in the window's Settings (the gear), or in `.env` / the environment:
+`PARAGLIDE_SPEAK=1` speaks answers aloud (the mic ignores it while it talks);
+`PARAGLIDE_LANGUAGE=hi` (or `es`, `fr`, `auto`, ...) sets the language you speak;
+`PARAGLIDE_PUSH_TO_TALK=1` only listens while you hold Ctrl+Space on Linux (GNOME asks you to
+approve the shortcut once, and you can change it in its keyboard settings) or Right Ctrl on
+Windows. The mic is always on otherwise. Settings can also make risky steps go ahead after a
+countdown unless you skip them; by default they wait for your Allow.
 Set a spending limit on the key at OpenRouter: Paraglide makes about one small model call per
 request, and screen tasks send screenshots.
 

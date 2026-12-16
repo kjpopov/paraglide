@@ -53,6 +53,16 @@ fn primary() -> Result<xcap::Monitor> {
 }
 
 impl Desktop {
+    /// Push-to-talk: `held` follows the Right Ctrl key.
+    pub fn watch_talk_key(held: &'static std::sync::atomic::AtomicBool) {
+        use windows_sys::Win32::UI::Input::KeyboardAndMouse::{GetAsyncKeyState, VK_RCONTROL};
+        std::thread::spawn(move || loop {
+            std::thread::sleep(Duration::from_millis(20));
+            let down = unsafe { GetAsyncKeyState(VK_RCONTROL as i32) } as u16 & 0x8000 != 0;
+            held.store(down, std::sync::atomic::Ordering::Relaxed);
+        });
+    }
+
     pub async fn start() -> Result<Self> {
         let input = Enigo::new(&Settings::default()).map_err(|e| anyhow!("input: {e}"))?;
         let logical = input.main_display()?;

@@ -13,6 +13,10 @@ use crate::desktop::state_dir;
 
 /// Live (really clicks and types) or dry run, for this session.
 pub static LIVE: AtomicBool = AtomicBool::new(false);
+/// Push-to-talk is on: the mic only hears you while the talk key is held.
+pub static PTT: AtomicBool = AtomicBool::new(false);
+/// The talk key is down (Ctrl+Space on Linux, Right Ctrl on Windows).
+pub static HELD: AtomicBool = AtomicBool::new(false);
 
 #[derive(Clone, Default, Serialize, Deserialize)]
 struct Saved {
@@ -23,6 +27,8 @@ struct Saved {
     /// Risky steps: 0 = always wait for Allow; N = do it after N seconds unless cancelled.
     #[serde(default)]
     countdown: u64,
+    #[serde(default)]
+    push_to_talk: bool,
 }
 
 fn saved() -> &'static Mutex<Saved> {
@@ -52,10 +58,25 @@ pub fn countdown() -> u64 {
     saved().lock().unwrap().countdown
 }
 
+/// Apply push-to-talk (PARAGLIDE_PUSH_TO_TALK=1, or the panel); start the key watcher the first time.
+fn set_push_to_talk() {
+    let on = env("PARAGLIDE_PUSH_TO_TALK").map_or_else(|| saved().lock().unwrap().push_to_talk, |v| v != "0");
+    PTT.store(on, Ordering::Relaxed);
+    static WATCH: std::sync::Once = std::sync::Once::new();
+    if on {
+        WATCH.call_once(|| crate::desktop::Desktop::watch_talk_key(&HELD));
+    }
+}
+
+/// At startup: settings that act on their own.
+pub fn init() {
+    set_push_to_talk();
+}
+
 /// The panel's view of the settings.
 pub fn snapshot() -> Value {
     json!({"event": "settings", "has_key": crate::llm::key("openrouter").is_ok(), "speak": speak(), "language": language(),
-           "countdown": countdown(), "live": LIVE.load(Ordering::Relaxed)})
+           "countdown": countdown(), "push_to_talk": PTT.load(Ordering::Relaxed), "live": LIVE.load(Ordering::Relaxed)})
 }
 
 /// Save from the panel: `{key?, live, speak, language}`.
@@ -73,12 +94,16 @@ pub fn apply(m: &Value) {
         if let Some(n) = m["countdown"].as_u64() {
             s.countdown = n.min(60);
         }
+        if let Some(v) = m["push_to_talk"].as_bool() {
+            s.push_to_talk = v;
+        }
         if let Some(l) = m["language"].as_str() {
             s.language = l.trim().to_lowercase();
         }
         let _ = std::fs::create_dir_all(state_dir());
         let _ = std::fs::write(state_dir().join("settings.json"), serde_json::to_string_pretty(&*s).unwrap_or_default());
     }
+    set_push_to_talk();
     if let Some(live) = m["live"].as_bool() {
         LIVE.store(live, Ordering::Relaxed);
         crate::run::ui_send(json!({"event": "mode", "live": live}));

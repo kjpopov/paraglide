@@ -295,6 +295,7 @@
     <label class="field"><span>Risky steps (send, delete, pay)</span>
       <select id="kCount"><option value="0">Always wait for my Allow</option><option value="5">Go ahead after 5 s unless I skip</option>
         <option value="10">Go ahead after 10 s unless I skip</option><option value="30">Go ahead after 30 s unless I skip</option></select></label>
+    <label class="check"><input type="checkbox" id="kPtt"> <span>Push to talk: it only listens while you hold <b class="talkKey">Ctrl+Space</b></span></label>
     <label class="check"><input type="checkbox" id="kSpeak"> Speak answers aloud</label>
     <label class="field"><span>Language you speak</span>
       <select id="kLang">
@@ -374,7 +375,8 @@ window.pg = {
       case 'ignored': S.reqs = S.reqs.filter((r) => r.id !== id); S.working = 0; break;
       case 'ask': S.ask = { id, line: s('line'), until: e.countdown_s ? Date.now() + e.countdown_s * 1000 : 0 }; break;
       case 'allow_all': S.allowAll = true; break;
-      case 'settings': S.settings = e; showKeyState(); if (!e.has_key && !window.HUD && !S.askedKey) { S.askedKey = true; openSettings(true); } break;
+      case 'settings': S.settings = e; showKeyState();
+        $('hint').textContent = e.push_to_talk ? `Hold ${TALK_KEY} while you speak. New requests wait their turn; say “stop” or correct it to change what's running.` : "The mic is always on. Keep talking: new requests wait their turn; say “stop” or correct it to change what's running."; if (!e.has_key && !window.HUD && !S.askedKey) { S.askedKey = true; openSettings(true); } break;
       case 'settings_error': $('kState').textContent = s('error'); $('kState').className = 'bad'; if (!window.HUD) openSettings(); break;
       case 'action': {
         S.ask = null;
@@ -537,6 +539,9 @@ setInterval(() => {
   document.querySelectorAll('.cd').forEach((el) => { if (el.textContent !== left) el.textContent = left; });
 }, 200);
 
+const TALK_KEY = navigator.userAgent.includes('Windows') ? 'Right Ctrl' : 'Ctrl+Space';
+document.querySelectorAll('.talkKey').forEach((el) => { el.textContent = TALK_KEY; });
+
 function showKeyState() {
   const k = $('kState'); if (!S.settings) return;
   k.className = S.settings.has_key ? 'ok' : '';
@@ -550,13 +555,14 @@ function openSettings(first) {
   $('kSpeak').checked = !!st.speak;
   $('kLang').value = st.language || 'en';
   $('kCount').value = String(st.countdown || 0);
+  $('kPtt').checked = !!st.push_to_talk;
   showKeyState();
   $('settings').showModal();
   (first ? $('kKey') : $('setForm').querySelector('input[name=mode]:checked')).focus();
 }
 $('settings').addEventListener('close', () => {
   if ($('settings').returnValue !== 'save') return;
-  post({ type: 'settings', key: $('kKey').value.trim(), live: $('setForm').mode.value === 'live', speak: $('kSpeak').checked, language: $('kLang').value, countdown: Number($('kCount').value) });
+  post({ type: 'settings', key: $('kKey').value.trim(), live: $('setForm').mode.value === 'live', speak: $('kSpeak').checked, language: $('kLang').value, countdown: Number($('kCount').value), push_to_talk: $('kPtt').checked });
   $('kKey').value = '';
 });
 
