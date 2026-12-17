@@ -1,21 +1,12 @@
 //! Paraglide: talk to your computer and it does it. `paraglide ui` opens the app; the other
 //! subcommands are the measurements behind bench/RESULTS.md.
 
-mod bench;
-mod memory;
-mod run;
-mod settings;
-mod stt;
-mod ui;
-mod understand;
-mod verify;
-mod desktop;
-mod doctor;
-mod llm;
-#[cfg(target_os = "linux")]
-mod portal;
-#[cfg(windows)]
-mod windows;
+mod agent; // understands requests and acts on the screen
+mod app; // the window, the dock and pointer, settings, doctor
+mod bench; // the measurements behind bench/RESULTS.md
+mod llm; // model providers (OpenAI-compatible)
+mod platform; // screen, mouse and keys: Linux portal, Windows
+mod voice; // mic, voice activity, Whisper, spoken replies
 
 use std::time::Duration;
 
@@ -40,20 +31,20 @@ async fn main() -> Result<()> {
     // No arguments (a double-click on the downloaded app): the window, in dry run.
     if matches!(args.first().map(String::as_str), Some("ui") | None) {
         // The window takes this (main) thread; the agent gets its own runtime.
-        return tokio::task::block_in_place(|| ui::main(args.iter().skip(1).cloned().collect()));
+        return tokio::task::block_in_place(|| app::main(args.iter().skip(1).cloned().collect()));
     }
     match args.first().map(String::as_str) {
         #[cfg(target_os = "linux")]
-        Some("portal") => portal::selftest(&args[1..]).await,
+        Some("portal") => platform::linux::selftest(&args[1..]).await,
         Some("accuracy") => accuracy::run(&args[1..]).await,
         Some("latency") => latency::run(&args[1..]).await,
-        Some("run") => run::run(&args[1..]).await,
-        Some("stats") => memory::stats(),
-        Some("doctor") => doctor::run().await,
-        Some("agent-replay") => run::agent_replay(&args[1..]).await,
+        Some("run") => agent::run(&args[1..]).await,
+        Some("stats") => agent::memory::stats(),
+        Some("doctor") => app::doctor::run().await,
+        Some("agent-replay") => agent::agent_replay(&args[1..]).await,
         Some("routing") => routing::run(&args[1..]).await,
-        Some("understand-bench") => understand::bench(&args[1..]).await,
-        Some("verify-bench") => verify::bench(&args[1..]).await,
+        Some("understand-bench") => agent::understand::bench(&args[1..]).await,
+        Some("verify-bench") => agent::verify::bench(&args[1..]).await,
         Some("stt-bench") => latency::stt_bench(&args[1..]),
         Some("split") => latency::split(&args[1..]),
         Some("models") => {

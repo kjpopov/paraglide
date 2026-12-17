@@ -13,9 +13,14 @@ pub enum Click {
 use std::time::Instant;
 
 #[cfg(target_os = "linux")]
-pub use crate::portal::Desktop;
+pub mod linux;
 #[cfg(windows)]
-pub use crate::windows::Desktop;
+pub mod windows;
+
+#[cfg(target_os = "linux")]
+pub use self::linux::Desktop;
+#[cfg(windows)]
+pub use self::windows::Desktop;
 
 /// The newest frame from the stream, as the compositor sent it (4 bytes per pixel).
 pub struct Frame {

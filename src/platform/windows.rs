@@ -7,7 +7,7 @@ use std::time::{Duration, Instant};
 use anyhow::{anyhow, bail, Context, Result};
 use enigo::{Axis, Button, Coordinate, Direction, Enigo, Key, Keyboard, Mouse, Settings};
 
-use crate::desktop::{Click, Cursor, Frame, Latest};
+use crate::platform::{Click, Cursor, Frame, Latest};
 
 pub struct Desktop {
     input: Mutex<Enigo>,
@@ -239,7 +239,7 @@ pub fn mic() -> Result<std::io::PipeReader> {
             let dev = cpal::default_host().default_input_device().context("no microphone")?;
             let cfg = dev.default_input_config()?;
             anyhow::ensure!(cfg.sample_format() == cpal::SampleFormat::F32, "microphone format {:?} isn't supported yet", cfg.sample_format());
-            let (ch, step) = (cfg.channels() as usize, cfg.sample_rate() as f64 / crate::stt::RATE as f64);
+            let (ch, step) = (cfg.channels() as usize, cfg.sample_rate() as f64 / crate::voice::stt::RATE as f64);
             let mut pos = 0.0f64;
             // ponytail: keep every step-th sample, no low-pass; fine for speech at 48 kHz, a resampler if not.
             let stream = dev.build_input_stream(

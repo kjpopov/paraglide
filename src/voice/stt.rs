@@ -31,7 +31,7 @@ impl Local {
         let t = Instant::now();
         let mut state = self.ctx.create_state()?;
         // PARAGLIDE_LANGUAGE: an ISO 639-1 code (hi, es, fr, de, ...) or "auto"; English by default.
-        let lang = crate::understand::language();
+        let lang = crate::agent::understand::language();
         let mut p = whisper_rs::FullParams::new(whisper_rs::SamplingStrategy::Greedy { best_of: 1 });
         p.set_language(if lang == "auto" { None } else { Some(&lang) });
         p.set_n_threads(6);

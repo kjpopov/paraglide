@@ -17,7 +17,7 @@ use std::path::PathBuf;
 use anyhow::Result;
 use serde::{Deserialize, Serialize};
 
-use crate::desktop::state_dir;
+use crate::platform::state_dir;
 
 const REPHRASE_WINDOW_MS: u64 = 15_000;
 

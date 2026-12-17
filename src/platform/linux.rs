@@ -7,7 +7,7 @@ use std::time::{Duration, Instant};
 
 use anyhow::{anyhow, bail, Context, Result};
 
-use crate::desktop::{char_keysym, state_dir, Click, Cursor, Frame, Latest};
+use crate::platform::{char_keysym, state_dir, Click, Cursor, Frame, Latest};
 use ashpd::desktop::remote_desktop::{Axis, DeviceType, KeyState, RemoteDesktop, SelectDevicesOptions};
 use ashpd::desktop::screencast::{CursorMode, Screencast, SelectSourcesOptions, SourceType};
 use ashpd::desktop::{PersistMode, Session};
@@ -65,7 +65,7 @@ impl Desktop {
             if let Err(e) = rt.block_on(run) {
                 held.store(true, Relaxed);
                 eprintln!("push-to-talk unavailable ({e:#}); the mic stays open");
-                crate::run::ui_send(serde_json::json!({"event": "settings_error", "error": format!("Push-to-talk isn't available on this desktop ({e:#}); the mic stays open.")}));
+                crate::app::bridge::ui_send(serde_json::json!({"event": "settings_error", "error": format!("Push-to-talk isn't available on this desktop ({e:#}); the mic stays open.")}));
             }
         });
     }

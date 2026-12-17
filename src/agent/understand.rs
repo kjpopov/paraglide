@@ -4,7 +4,7 @@
 
 use crate::pct;
 use crate::llm::{Client, Spec};
-use crate::run::{parse_line, Cmd};
+use crate::agent::{parse_line, Cmd};
 use anyhow::{Context, Result};
 use serde_json::Value;
 use std::time::Instant;
@@ -109,7 +109,7 @@ pub async fn understand(client: Client, said: String, browser: String, previous:
 
 /// The language they speak (PARAGLIDE_LANGUAGE): an ISO 639-1 code, "auto", or "en" when unset.
 pub fn language() -> String {
-    crate::settings::language()
+    crate::app::settings::language()
 }
 
 pub fn user_prompt(said: &str, browser: &str, previous: Option<&str>) -> String {

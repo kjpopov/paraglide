@@ -1,540 +1,42 @@
-//! `paraglide run`: say something (or type it), and the computer does it.
+//! The agent, `paraglide run`: say something (or type it), and the computer does it.
 //! The mic is always listening: Silero VAD finds the end of each request (300 ms of silence) ->
 //! local Whisper -> fast-path rules, else the screenshot agent -> risk check -> portal input.
 //! Move the mouse to take over (a screen corner always stops it). Everything is logged locally (see `Log`).
 
 use std::collections::VecDeque;
 use std::fs::File;
-use std::io::{BufRead, Read, Write};
+use std::io::{BufRead, Write};
 use std::path::{Path, PathBuf};
-use std::process::{Child, Command, Stdio};
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::Arc;
-use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+use std::process::Command;
+use std::sync::atomic::Ordering;
+use std::time::{Duration, Instant};
 
 use anyhow::{bail, Context, Result};
 use serde_json::{json, Value};
-use silero_vad_crs::SileroVad;
-use tokio::sync::mpsc::{unbounded_channel, UnboundedReceiver, UnboundedSender};
+use tokio::sync::mpsc::{unbounded_channel, UnboundedReceiver};
 
-use crate::llm::parse_point;
-use crate::stt::{wav_bytes, Local};
+pub mod commands;
+pub mod instant;
+pub mod memory;
+pub mod prompts;
+pub mod understand;
+pub mod verify;
+
+use self::commands::*;
+use self::instant::*;
+use self::memory::{reward_for, Episode, Memory};
+use self::prompts::*;
+use self::understand::Understood;
+use crate::app::bridge::*;
 use crate::llm::{Client, Coords, Spec};
-use crate::memory::{reward_for, Episode, Memory};
-use crate::understand::Understood;
-use crate::desktop::{named_keysym, state_dir, Click as ClickKind, Desktop};
+use crate::platform::{state_dir, Desktop};
+use crate::voice::stt::{wav_bytes, Local};
+use crate::voice::*;
 
-const RATE: usize = 16_000;
-const CHUNK: usize = 512; // Silero's 32 ms window
-const END_SILENCE_MS: u32 = 300; // question 3: no request was cut off at 300 ms
-const MIN_SPEECH_MS: u32 = 250; // shorter blips (coughs, clicks) are not requests
-const MAX_SPEECH: usize = RATE * 15;
-/// Quiet this long and the request is probably over: transcribe and understand it now, while the
-/// VAD waits out the rest of END_SILENCE_MS. If no more speech comes, that transcript is final.
-const SETTLE_MS: u32 = 64;
-const PARTIAL_EVERY: usize = 16; // chunks (~0.5 s): transcribe what has been said so far
-/// Words that start a new command, so "open chrome and search for x" splits but "salt and pepper" doesn't.
-/// What Whisper tends to invent from noise or silence.
 const MAX_TURNS: usize = 15;
 const MAX_COMMANDS: usize = 6; // per turn
 const MAX_TIME: Duration = Duration::from_secs(180);
 const MAX_EDGE: u32 = 1280;
-const RISKY_WORDS: &[&str] = &[
-    "send", "delete", "remove", "erase", "move to trash", "pay", "purchase", "buy", "checkout", "place order",
-    "submit", "post", "publish", "transfer", "uninstall", "format", "shut down", "shutdown", "reboot", "restart",
-    "sudo", "rm ", "password", "sign out", "log out", "close all", "quit",
-];
-
-#[derive(Debug, Clone, PartialEq)]
-pub(crate) enum Cmd {
-    /// x, y in the planner's coordinate space for the screenshot it saw.
-    Click { x: f64, y: f64, label: String, how: ClickKind },
-    /// Press at `from`, release at `to` (same coordinate space as Click).
-    Drag { from: (f64, f64), to: (f64, f64) },
-    /// Milliseconds, for an app that needs a moment.
-    Wait(u64),
-    Type(String),
-    Press(String),
-    Scroll(i32),
-    Open(String),
-    Done(String),
-    /// A web search in the browser (the query, not a URL).
-    Search(String),
-    /// Needs the screen: run the screenshot agent on this goal.
-    Look(String),
-    /// Guide mode: show them how (point at things, explain), never act.
-    Show(String),
-    /// Guide mode: point at an element with a label, without clicking.
-    Point { x: f64, y: f64, label: String },
-}
-
-/// Text between the first pair of double quotes, if any.
-fn quoted(s: &str) -> Option<String> {
-    let a = s.find('"')?;
-    let b = s[a + 1..].find('"')?;
-    Some(s[a + 1..a + 1 + b].to_string())
-}
-
-/// Strip the leading command word and the quotes around the rest: `type "hi"` / `type hi` -> `hi`.
-/// Quotes inside stay: `done Click "Log in" to sign in` keeps the whole sentence.
-fn rest(line: &str) -> String {
-    let r = line.split_once(' ').map_or("", |(_, r)| r).trim();
-    match r.strip_prefix('"').and_then(|r| r.strip_suffix('"')) {
-        Some(inner) if !inner.contains('"') => inner.to_string(),
-        _ => r.to_string(),
-    }
-}
-
-fn scroll_steps(words: &[&str]) -> Option<i32> {
-    let dir = match *words.get(1)? {
-        "down" => 1,
-        "up" => -1,
-        _ => return None,
-    };
-    // Wheel clicks, not pixels: the model sometimes asks for "scroll down 300".
-    Some(dir * words.get(2).and_then(|n| n.parse::<i32>().ok()).unwrap_or(5).clamp(1, 15))
-}
-
-/// One line of the planner's reply. Returns the command and the model's own RISKY flag.
-pub(crate) fn parse_line(line: &str) -> Option<(Cmd, bool)> {
-    let line = line.trim().trim_start_matches(['-', '*', '`', ' ']).trim_end_matches('`').trim();
-    let risky = line.to_lowercase().ends_with("risky");
-    let line = if risky { line[..line.len() - 5].trim() } else { line };
-    let lower = line.to_lowercase();
-    let words: Vec<&str> = lower.split_whitespace().collect();
-    let cmd = match *words.first()? {
-        first @ ("click" | "double" | "rightclick") => {
-            let label = quoted(line).unwrap_or_default();
-            let (x, y) = parse_point(line.split('"').next().unwrap_or(line))?;
-            let how = match first {
-                "double" => ClickKind::Double,
-                "rightclick" => ClickKind::Right,
-                _ => ClickKind::Left,
-            };
-            Cmd::Click { x, y, label, how }
-        }
-        "drag" => {
-            let n: Vec<f64> = words[1..].iter().filter_map(|w| w.parse().ok()).collect();
-            let [x1, y1, x2, y2] = n[..] else { return None };
-            Cmd::Drag { from: (x1, y1), to: (x2, y2) }
-        }
-        "wait" => Cmd::Wait(words.get(1)?.trim_end_matches("ms").parse::<u64>().ok()?.clamp(50, 5000)),
-        "type" => Cmd::Type(rest(line)),
-        "press" => Cmd::Press(words.get(1)?.to_string()),
-        "scroll" => Cmd::Scroll(scroll_steps(&words)?),
-        "open" => Cmd::Open(rest(line)),
-        "done" => Cmd::Done(rest(line)),
-        "search" => Cmd::Search(rest(line)),
-        "look" => Cmd::Look(rest(line)),
-        "show" => Cmd::Show(rest(line)),
-        "point" => {
-            let label = quoted(line).unwrap_or_default();
-            let n: Vec<f64> = line.split('"').next().unwrap_or(line).split_whitespace().filter_map(|w| w.parse().ok()).collect();
-            let [x, y] = n[..] else { return None };
-            Cmd::Point { x, y, label }
-        }
-        _ => return None,
-    };
-    Some((cmd, risky))
-}
-
-/// Requests that need no model: matched as a whole (so "type a message to Sam saying hi" still goes
-/// to the model), they run in about a millisecond. `last_scroll` lets "again" and "a little more"
-/// repeat a recent scroll.
-fn instant(said: &str, last_scroll: Option<i32>) -> Option<Vec<String>> {
-    let s: String = said.to_lowercase().chars().filter(|c| !matches!(c, '.' | ',' | '!' | '?')).collect();
-    let s = s.trim();
-    let s = s.strip_prefix("please ").unwrap_or(s).trim_end_matches(" please");
-    let key = match s {
-        "next tab" => "ctrl+tab",
-        "previous tab" | "last tab" => "ctrl+shift+tab",
-        "new tab" | "open a new tab" | "open new tab" => "ctrl+t",
-        "close tab" | "close this tab" | "close the tab" => "ctrl+w",
-        "reopen tab" | "reopen the tab" | "reopen closed tab" => "ctrl+shift+t",
-        "zoom in" => "ctrl+=",
-        "zoom out" => "ctrl+-",
-        "reset zoom" => "ctrl+0",
-        "go back" => "alt+left",
-        "go forward" => "alt+right",
-        "refresh" | "reload" | "refresh the page" | "reload the page" => "ctrl+r",
-        "copy" | "copy that" | "copy it" => "ctrl+c",
-        "paste" | "paste it" | "paste that" => "ctrl+v",
-        "undo" | "undo that" => "ctrl+z",
-        "redo" => "ctrl+shift+z",
-        "select all" => "ctrl+a",
-        "play music" | "pause music" | "pause the music" | "resume music" | "resume the music" => "playpause",
-        "next song" | "next track" | "skip song" | "skip this song" => "next",
-        "previous song" | "previous track" | "last song" => "previous",
-        "mute" | "unmute" => "mute",
-        "volume up" | "louder" => "volumeup",
-        "volume down" | "quieter" => "volumedown",
-        _ => "",
-    };
-    if !key.is_empty() {
-        return Some(vec![format!("press {key}")]);
-    }
-    let scroll = |n: i32| format!("scroll {} {}", if n > 0 { "down" } else { "up" }, n.abs());
-    let w: Vec<&str> = s.split_whitespace().collect();
-    match w.as_slice() {
-        ["scroll", dir @ ("up" | "down"), tail @ ..] => {
-            let n: i32 = match tail {
-                [] => 5,
-                ["a", "bit" | "little"] | ["a", "little", "bit"] => 2,
-                ["a", "lot"] => 12,
-                [n] => n.parse().ok()?,
-                _ => return None,
-            };
-            Some(vec![format!("scroll {dir} {}", n.clamp(1, 15))])
-        }
-        ["again"] | ["more"] | ["scroll", "more"] | ["keep", "going"] => last_scroll.map(|n| vec![scroll(n)]),
-        ["a", "little" | "bit", "more"] => last_scroll.map(|n| vec![scroll(if n.abs() > 1 { n / 2 } else { n })]),
-        ["press", keys @ ..] if !keys.is_empty() => {
-            let combo = keys.join("+").replace("control", "ctrl");
-            keysyms(&combo)?;
-            Some(vec![format!("press {combo}")])
-        }
-        // Short text only: a long "type ..." is more likely a task ("type an email to ...").
-        ["type", text @ ..] if (1..=5).contains(&text.len()) => {
-            let original = said.trim().trim_end_matches(['.', '!', '?']);
-            Some(vec![format!("type \"{}\"", original.split_once(' ')?.1.trim())])
-        }
-        ["google", q @ ..] if !q.is_empty() => Some(vec![format!("search \"{}\"", q.join(" "))]),
-        ["open", what @ ..] if !what.is_empty() => {
-            let what = what.join(" ");
-            open_target(&what)?;
-            Some(vec![format!("open \"{what}\"")])
-        }
-        _ => None,
-    }
-}
-
-/// A Google results page usually shows the answer without visiting any site.
-fn google_url(q: &str) -> String {
-    let enc: String = q
-        .trim()
-        .bytes()
-        .map(|b| match b {
-            b'a'..=b'z' | b'A'..=b'Z' | b'0'..=b'9' | b'-' | b'.' | b'_' => (b as char).to_string(),
-            b' ' => "+".into(),
-            _ => format!("%{b:02X}"),
-        })
-        .collect();
-    format!("https://www.google.com/search?q={enc}")
-}
-
-fn keysyms(combo: &str) -> Option<Vec<i32>> {
-    combo.split('+').map(named_keysym).collect()
-}
-
-enum Target {
-    Url(String),
-    App(String), // desktop file id for gtk-launch; on Windows the Start menu shortcut's path
-}
-
-/// Open a URL or start an app, without waiting for it.
-fn launch(t: &Target) -> Result<()> {
-    #[cfg(target_os = "linux")]
-    let mut c = match t {
-        Target::Url(u) => Command::new("xdg-open").arg(u).spawn()?,
-        Target::App(id) => Command::new("gtk-launch").arg(id).stdout(Stdio::null()).stderr(Stdio::null()).spawn()?,
-    };
-    // No shell, so a URL's & stays part of the URL.
-    #[cfg(windows)]
-    let mut c = match t {
-        Target::Url(u) => Command::new("rundll32").args(["url.dll,FileProtocolHandler", u]).spawn()?,
-        Target::App(lnk) => Command::new("explorer").arg(lnk).spawn()?,
-    };
-    std::thread::spawn(move || c.wait());
-    Ok(())
-}
-
-/// Installed apps as (Start menu shortcut path, lowercase name), read once.
-#[cfg(windows)]
-fn apps() -> &'static [(String, String)] {
-    static APPS: std::sync::OnceLock<Vec<(String, String)>> = std::sync::OnceLock::new();
-    APPS.get_or_init(|| {
-        fn walk(dir: &Path, out: &mut Vec<(String, String)>) {
-            let Ok(entries) = std::fs::read_dir(dir) else { return };
-            for p in entries.flatten().map(|e| e.path()) {
-                if p.is_dir() {
-                    walk(&p, out);
-                } else if p.extension().is_some_and(|x| x.eq_ignore_ascii_case("lnk")) {
-                    let name = p.file_stem().unwrap_or_default().to_string_lossy().to_lowercase();
-                    if !name.contains("uninstall") {
-                        out.push((p.to_string_lossy().to_string(), name));
-                    }
-                }
-            }
-        }
-        let mut out = Vec::new();
-        for var in ["APPDATA", "ProgramData"] {
-            if let Ok(base) = std::env::var(var) {
-                walk(&Path::new(&base).join(r"Microsoft\Windows\Start Menu\Programs"), &mut out);
-            }
-        }
-        out
-    })
-}
-
-#[cfg(windows)]
-fn default_browser() -> Option<(String, String)> {
-    None
-}
-
-/// Installed apps as (desktop file id, lowercase name), read once.
-#[cfg(target_os = "linux")]
-fn apps() -> &'static [(String, String)] {
-    static APPS: std::sync::OnceLock<Vec<(String, String)>> = std::sync::OnceLock::new();
-    APPS.get_or_init(|| {
-        let home = std::env::var("HOME").unwrap_or_default();
-        let dirs = [
-            format!("{home}/.local/share/applications"),
-            format!("{home}/.local/share/flatpak/exports/share/applications"),
-            "/var/lib/flatpak/exports/share/applications".into(),
-            "/usr/share/applications".into(),
-        ];
-        let mut out = Vec::new();
-        for dir in &dirs {
-            let Ok(entries) = std::fs::read_dir(dir) else { continue };
-            for p in entries.flatten().map(|e| e.path()) {
-                if p.extension().is_none_or(|x| x != "desktop") {
-                    continue;
-                }
-                let Ok(body) = std::fs::read_to_string(&p) else { continue };
-                if body.contains("\nNoDisplay=true") {
-                    continue;
-                }
-                let (Some(name), Some(id)) = (body.lines().find_map(|l| l.strip_prefix("Name=")), p.file_stem()) else { continue };
-                out.push((id.to_string_lossy().to_string(), name.to_lowercase()));
-            }
-        }
-        out
-    })
-}
-
-/// The default web browser as (desktop file id, name), from xdg-settings.
-#[cfg(target_os = "linux")]
-fn default_browser() -> Option<(String, String)> {
-    let out = Command::new("xdg-settings").args(["get", "default-web-browser"]).output().ok()?;
-    let id = String::from_utf8_lossy(&out.stdout).trim().trim_end_matches(".desktop").to_string();
-    apps().iter().find(|(i, _)| *i == id).cloned()
-}
-
-/// "github dot com" / "youtube.com" -> a URL; "browser" -> the default browser; otherwise an
-/// installed app whose name or id matches (a partial name match picks the shortest name).
-fn open_target(what: &str) -> Option<Target> {
-    let w = what.trim().to_lowercase().replace(" dot ", ".");
-    if w.starts_with("http") || (!w.contains(' ') && w.contains('.')) {
-        return Some(Target::Url(if w.starts_with("http") { w } else { format!("https://{w}") }));
-    }
-    let w = w.strip_prefix("the ").unwrap_or(&w);
-    if matches!(w, "browser" | "web browser" | "internet" | "a browser") {
-        return Some(default_browser().map_or(Target::Url("https://www.google.com".into()), |(id, _)| Target::App(id)));
-    }
-    if let Some((id, _)) = apps().iter().find(|(id, name)| {
-        let id = id.to_lowercase();
-        name == w || id == w || id.ends_with(&format!(".{w}"))
-    }) {
-        return Some(Target::App(id.clone()));
-    }
-    // "vs code" -> "Visual Studio Code": every word longer than 2 letters is in the name or id.
-    let keys: Vec<&str> = w.split_whitespace().filter(|k| k.len() > 2).collect();
-    if keys.is_empty() {
-        return None;
-    }
-    apps()
-        .iter()
-        .filter(|(id, name)| {
-            let id = id.to_lowercase();
-            keys.iter().all(|k| name.split_whitespace().any(|n| n == *k) || id.split(['.', '-', '_']).any(|p| p == *k))
-        })
-        .min_by_key(|(_, name)| name.len())
-        .map(|(id, _)| Target::App(id.clone()))
-}
-
-/// Keyword list, plus the model's own RISKY flag.
-fn is_risky(cmd: &Cmd, flagged: bool) -> bool {
-    let text = match cmd {
-        Cmd::Click { label, .. } => label.to_lowercase(),
-        Cmd::Type(t) => t.to_lowercase(),
-        Cmd::Press(k) => k.to_lowercase(),
-        _ => String::new(),
-    };
-    flagged || RISKY_WORDS.iter().any(|w| text.contains(w))
-}
-
-enum Event {
-    Typed(String),
-    /// What has been said so far in utterance `id`, while it is still going. `settled`: sent as a
-    /// silence begins (SETTLE_MS in), so it likely holds the whole request.
-    Partial { id: u64, audio: Vec<f32>, settled: bool },
-    /// A whole utterance cut out by the VAD. `ended` is when the speech stopped (before the silence wait).
-    Spoken { id: u64, audio: Vec<f32>, ended: Instant },
-    /// An utterance already transcribed while another request was running (it interrupts it).
-    Heard { id: u64, text: String, raw: String, audio: Vec<f32>, ended: Instant, stt: Duration },
-}
-
-/// Always-open mic: pw-record -> Silero VAD in 32 ms chunks -> one `Event::Spoken` per utterance.
-/// The mic never closes, so a Bluetooth headset never sleeps and the first word is never lost.
-struct Listener(Option<Child>, Arc<AtomicBool>);
-
-impl Listener {
-    /// Has the mic delivered any real sound yet? (A missing or muted mic sends silence or exact zeros.)
-    fn hears_signal(&self) -> bool {
-        self.1.load(Ordering::Relaxed)
-    }
-
-    fn start(tx: UnboundedSender<Event>) -> Result<Self> {
-        // For tests: PARAGLIDE_MIC_WAV=file.wav plays a 16 kHz mono recording in real time instead of the mic.
-        let cmd = match std::env::var("PARAGLIDE_MIC_WAV") {
-            Ok(wav) => Some(Command::new("ffmpeg").args(["-loglevel", "error", "-re", "-i", &wav, "-af", "apad=pad_dur=3", "-f", "s16le", "-ar", "16000", "-ac", "1", "-"]).stdout(Stdio::piped()).spawn()?),
-            #[cfg(target_os = "linux")]
-            Err(_) => Some(
-                Command::new("pw-record")
-                    .args(["--raw", "--rate", "16000", "--channels", "1", "--format", "s16", "-"])
-                    .stdout(Stdio::piped())
-                    .stderr(Stdio::null())
-                    .spawn()
-                    .context("pw-record (PipeWire) is needed for the microphone")?,
-            ),
-            #[cfg(windows)]
-            Err(_) => None,
-        };
-        let (child, mut out): (Option<Child>, Box<dyn Read + Send>) = match cmd {
-            Some(mut c) => {
-                let o = c.stdout.take().unwrap();
-                (Some(c), Box::new(o))
-            }
-            #[cfg(windows)]
-            None => (None, Box::new(crate::windows::mic()?)),
-            #[cfg(not(windows))]
-            None => unreachable!(),
-        };
-        let signal = Arc::new(AtomicBool::new(false));
-        let sig = signal.clone();
-        std::thread::spawn(move || {
-            let mut vad = match SileroVad::new() {
-                Ok(v) => v,
-                Err(e) => return eprintln!("voice detection failed to start: {e:?}"),
-            };
-            let (mut bytes, mut buf) = (Vec::new(), [0u8; 4096]);
-            let mut before: VecDeque<Vec<f32>> = VecDeque::new(); // the 320 ms before speech starts
-            let mut utterance: Vec<f32> = Vec::new();
-            let (mut speaking, mut speech_ms, mut quiet_ms, mut id, mut chunks) = (false, 0u32, 0u32, 0u64, 0usize);
-            let mut settled = false;
-            while let Ok(n) = out.read(&mut buf) {
-                if n == 0 {
-                    break;
-                }
-                bytes.extend_from_slice(&buf[..n]);
-                while bytes.len() >= CHUNK * 2 {
-                    let chunk: Vec<f32> =
-                        bytes.drain(..CHUNK * 2).collect::<Vec<u8>>().chunks_exact(2).map(|b| i16::from_le_bytes([b[0], b[1]]) as f32 / 32768.0).collect();
-                    if chunk.iter().any(|s| s.abs() > 0.002) {
-                        sig.store(true, Ordering::Relaxed); // above about -54 dBFS: a live mic
-                    }
-                    // Deaf while it speaks (its own voice), and with push-to-talk while the key is up.
-                    let deaf = SPEAKING.load(Ordering::Relaxed)
-                        || (crate::settings::PTT.load(Ordering::Relaxed) && !crate::settings::HELD.load(Ordering::Relaxed));
-                    let chunk = if deaf { vec![0.0; chunk.len()] } else { chunk };
-                    let Ok(p) = vad.forward_chunk(&chunk) else { continue };
-                    if !speaking {
-                        before.push_back(chunk);
-                        if before.len() > 10 {
-                            before.pop_front();
-                        }
-                        if p > 0.5 {
-                            (speaking, speech_ms, quiet_ms, chunks, settled) = (true, 32, 0, 0, false);
-                            id += 1;
-                            utterance = before.drain(..).flatten().collect();
-                        }
-                        continue;
-                    }
-                    utterance.extend_from_slice(&chunk);
-                    chunks += 1;
-                    if chunks % PARTIAL_EVERY == 0 && speech_ms >= 300 && quiet_ms == 0 {
-                        let _ = tx.send(Event::Partial { id, audio: utterance.clone(), settled: false });
-                    }
-                    if p > 0.5 {
-                        (speech_ms, quiet_ms, settled) = (speech_ms + 32, 0, false);
-                    } else if p < 0.35 {
-                        quiet_ms += 32;
-                    }
-                    if !settled && quiet_ms >= SETTLE_MS && quiet_ms < END_SILENCE_MS && speech_ms >= 300 {
-                        settled = true;
-                        let _ = tx.send(Event::Partial { id, audio: utterance.clone(), settled: true });
-                    }
-                    if quiet_ms >= END_SILENCE_MS || utterance.len() >= MAX_SPEECH {
-                        speaking = false;
-                        let audio = std::mem::take(&mut utterance);
-                        if speech_ms >= MIN_SPEECH_MS {
-                            let ended = Instant::now() - Duration::from_millis(quiet_ms as u64);
-                            if tx.send(Event::Spoken { id, audio, ended }).is_err() {
-                                return;
-                            }
-                        }
-                    }
-                }
-            }
-        });
-        Ok(Self(child, signal))
-    }
-}
-
-impl Drop for Listener {
-    fn drop(&mut self) {
-        if let Some(c) = &mut self.0 {
-            let _ = c.kill();
-        }
-    }
-}
-
-fn unix_ms() -> u64 {
-    SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_millis() as u64)
-}
-
-/// Everything that happens, for tracking and improving Paraglide: one folder per session under
-/// ~/.local/state/paraglide/logs/<unix time>/ with events.jsonl plus each request's audio (NNN.wav)
-/// and screenshots (NNN-turnT.jpg). It holds what you said and what was on screen, so it stays on
-/// this machine and never goes in git.
-/// The window (`ui`), when there is one: it receives every logged event, and sends typed requests.
-// ponytail: process-wide, one session per process; pass handles if there are ever two.
-pub static UI: std::sync::OnceLock<std::sync::mpsc::Sender<Value>> = std::sync::OnceLock::new();
-static TYPED: std::sync::OnceLock<UnboundedSender<Event>> = std::sync::OnceLock::new();
-/// The app window is up (it fills the screen). The agent minimizes it before looking at or acting
-/// on the desktop; the window sets this again when it gets focus.
-/// True while Paraglide speaks a reply: the mic hears silence then, so its own voice is not a request.
-static SPEAKING: AtomicBool = AtomicBool::new(false);
-
-/// Speak a reply aloud, on this computer, when PARAGLIDE_SPEAK=1. Linux: spd-say or espeak-ng;
-/// Windows: the built-in speech synthesizer.
-fn speak(text: &str) {
-    if !crate::settings::speak() || text.trim().is_empty() {
-        return;
-    }
-    let text = text.to_string();
-    std::thread::spawn(move || {
-        SPEAKING.store(true, Ordering::Relaxed);
-        #[cfg(target_os = "linux")]
-        let r = Command::new("spd-say").args(["--wait", "--", &text]).status().or_else(|_| Command::new("espeak-ng").arg("--").arg(&text).status());
-        #[cfg(windows)]
-        let r = {
-            use std::os::windows::process::CommandExt;
-            Command::new("powershell")
-                .args(["-NoProfile", "-Command", "Add-Type -AssemblyName System.Speech; (New-Object System.Speech.Synthesis.SpeechSynthesizer).Speak($env:PARAGLIDE_SAY)"])
-                .env("PARAGLIDE_SAY", &text) // the text never becomes part of the script
-                .creation_flags(0x0800_0000) // no console window
-                .status()
-        };
-        if r.is_err() {
-            eprintln!("  (spoken replies need spd-say or espeak-ng)");
-        }
-        std::thread::sleep(Duration::from_millis(300)); // the room's echo
-        SPEAKING.store(false, Ordering::Relaxed);
-    });
-}
-
-pub static WINDOW_UP: AtomicBool = AtomicBool::new(false);
 
 /// A point the planner gave, in the desktop's own coordinates, kept on screen.
 fn screen_point(d: &Desktop, coords: Coords, size: (u32, u32), (x, y): (f64, f64)) -> (f64, f64) {
@@ -563,19 +65,10 @@ async fn glide_to(x: f64, y: f64, label: &str, click: bool) {
     }
 }
 
-pub fn ui_send(v: Value) {
-    if let Some(tx) = UI.get() {
-        let _ = tx.send(v);
-    }
-}
-
-/// A request typed in the window (also "y"/"n" for a confirmation).
-pub fn send_typed(text: String) {
-    if let Some(tx) = TYPED.get() {
-        let _ = tx.send(Event::Typed(text));
-    }
-}
-
+/// Everything that happens, for tracking and improving Paraglide: one folder per session under
+/// ~/.local/state/paraglide/logs/<unix time>/ with events.jsonl plus each request's audio (NNN.wav)
+/// and screenshots (NNN-turnT.jpg). It holds what you said and what was on screen, so it stays on
+/// this machine and never goes in git.
 struct Log {
     dir: PathBuf,
     file: File,
@@ -620,56 +113,6 @@ fn screenshot(d: &Desktop) -> Result<(Vec<u8>, u32, u32)> {
     let mut jpeg = Vec::new();
     image::codecs::jpeg::JpegEncoder::new_with_quality(&mut jpeg, 80).encode_image(&small)?;
     Ok((jpeg, sw, sh))
-}
-
-/// Guide mode: point and explain, never act.
-fn guide_prompt(coords: Coords, w: u32, h: u32) -> String {
-    let space = match coords {
-        Coords::Pixels => format!("X Y are pixel coordinates in the {w}x{h} screenshot, origin top-left"),
-        Coords::Norm1000 => "X Y are on a 0-1000 grid: 0 0 is the top-left corner, 1000 1000 the bottom-right".into(),
-    };
-    format!(
-        "You show the user how to do something on their computer. You never click or type: you point, and they do it. \
-You get their question and a screenshot of their screen now. Reply with exactly these two lines and nothing else:\n\
-point X Y \"label\"   (the one element they should use first; label = its visible text or name; {space})\n\
-done \"how to do it\"   (one or two short, plain sentences, starting from the element you point at)\n\
-If what they need isn't on screen, point at where to start (a menu, a settings button, the search box) and say what comes \
-after. Ignore Paraglide's dark bar at the top of the screen and its orange pointer."
-    )
-}
-
-fn system_prompt(coords: Coords, w: u32, h: u32, browser: &str) -> String {
-    let space = match coords {
-        Coords::Pixels => format!("X Y are pixel coordinates in the {w}x{h} screenshot, origin top-left"),
-        Coords::Norm1000 => "X Y are on a 0-1000 grid: 0 0 is the top-left corner, 1000 1000 the bottom-right".into(),
-    };
-    format!(
-        "You control a Linux desktop (GNOME) for the user. You get their request, what was already done, \
-and a screenshot of the screen now. Reply with commands, one per line, and nothing else:\n\
-click X Y \"label\"   (click the centre of an element; label = its visible text or name; {space})\n\
-double X Y \"label\" | rightclick X Y \"label\"   (double-click; right-click for a context menu)\n\
-drag X1 Y1 X2 Y2    (press at the first point, release at the second: sliders, moving files or windows)\n\
-wait MS             (let a slow app catch up, 50-5000)\n\
-type \"text\"        (type into the focused field)\n\
-press KEY           (a key or combo: enter, tab, escape, ctrl+l, alt+left, super)\n\
-scroll down N | scroll up N   (N = mouse-wheel steps, 1-10)\n\
-open \"App name or website\"\n\
-done \"short summary\"   (only when the screenshot shows the request is complete)\n\
-Rules:\n\
-- Look before acting: act only on what this screenshot shows. If the app you need is not in front, open or switch to it first. \
-Never type into a terminal unless the user asked for it. Ignore Paraglide's dark bar at the top of the screen and its orange \
-pointer: that is you.\n\
-- The request was spoken, and speech-to-text mishears names: when no element matches a name, go by their own words and pick \
-the element on screen that sounds closest (\"open spot a fly\" with Spotify on screen means Spotify), before searching or scrolling.\n\
-- The web browser here is {browser}. To find information, type the search words (not a website address) into the browser's \
-address bar and press enter: the results page usually shows the answer. Go to a website only when the user names it.\n\
-- Write only the steps you can take on this screen. After a click that opens or changes something, stop: you will get a new screenshot.\n\
-- If your steps are sure to finish the request (going to a website, a search, scrolling, opening an app), \
-end the same reply with done: don't wait for another screenshot. Otherwise stop after the step and check the next screenshot.\n\
-- If \"Already done\" or the screen shows the request is complete, reply done. If the user asked a question, put the answer in done. \
-Do not repeat steps that did not work; try another way.\n\
-- End a line with RISKY if it sends, deletes, buys, posts, runs a terminal command or cannot be undone. Never type passwords."
-    )
 }
 
 struct Ctx<'a> {
@@ -720,7 +163,7 @@ const MESSAGING: &[&str] = &["chat", "message", "send", "reply", "email", "mail"
 
 /// In a request to message someone, Enter or clicking Send sends it: ask first.
 fn sends_message(request: &str, cmd: &Cmd) -> bool {
-    let req = crate::memory::words(request);
+    let req = crate::agent::memory::words(request);
     let about = req.iter().any(|w| MESSAGING.contains(&w.as_str()));
     let sends = match cmd {
         Cmd::Press(k) => k.to_lowercase().contains("enter"),
@@ -770,7 +213,7 @@ impl Ctx<'_> {
                     let running = format!("- \"{}\": still running", self.request);
                     let prev = Some(self.context().map_or(running.clone(), |c| format!("{c}\n{running}")));
                     let (c, t, b) = (client.clone(), text.clone(), self.browser.clone());
-                    let task = Some(tokio::spawn(crate::understand::understand(c, t, b, prev)));
+                    let task = Some(tokio::spawn(crate::agent::understand::understand(c, t, b, prev)));
                     self.ahead.push(Ahead { id, task, understood: None, acted: false });
                     self.pending.push_back(Event::Heard { id, text, raw, audio, ended, stt });
                 }
@@ -878,7 +321,7 @@ impl Ctx<'_> {
                 println!("    allowed: you said don't ask again this session");
                 confirmed = json!(true);
             } else if self.live {
-                let wait = crate::settings::countdown();
+                let wait = crate::app::settings::countdown();
                 self.log.event(self.req, "ask", json!({"line": line, "cmd": format!("{cmd:?}"), "countdown_s": wait}));
                 // With a countdown set (Settings), the step goes ahead unless you skip it in time.
                 let ok = match wait {
@@ -1061,7 +504,7 @@ async fn agent(cx: &mut Ctx<'_>, client: &Client, spec: &Spec, said: &str, t0: I
         if n == 0 {
             return Ok(("no_commands", String::new()));
         }
-        let no_coords = |v: &Vec<String>| v.iter().map(|s| crate::memory::strip_coords(s)).collect::<Vec<_>>();
+        let no_coords = |v: &Vec<String>| v.iter().map(|s| crate::agent::memory::strip_coords(s)).collect::<Vec<_>>();
         if no_coords(&this_turn) == no_coords(&last_turn) {
             println!("  stopped: the same steps again, they are not working");
             return Ok(("repeating", String::new()));
@@ -1121,12 +564,12 @@ pub async fn agent_replay(args: &[String]) -> Result<()> {
     let at = |ev: &str| events.iter().find(|e| e["req"] == req && e["event"] == ev);
     let goal = at("understood")
         .and_then(|e| e["reply"].as_str())
-        .and_then(|r| crate::understand::parse(r).cmds.into_iter().find_map(|(c, _)| if let Cmd::Look(g) = c { Some(g) } else { None }));
+        .and_then(|r| crate::agent::understand::parse(r).cmds.into_iter().find_map(|(c, _)| if let Cmd::Look(g) = c { Some(g) } else { None }));
     // --understand: ask the understanding model again (today's prompt) instead of using the logged goal.
     let goal = if args.iter().any(|a| a == "--understand") {
         let heard = at("heard").and_then(|e| e["text"].as_str()).unwrap_or_default().to_string();
         let ctx = (!ends_before(&events, req).is_empty()).then(|| ends_before(&events, req).join("\n"));
-        let u = crate::understand::understand(Client::new()?, heard, default_browser().map_or("unknown".into(), |(_, n)| n), ctx).await?;
+        let u = crate::agent::understand::understand(Client::new()?, heard, default_browser().map_or("unknown".into(), |(_, n)| n), ctx).await?;
         println!("understood: {}", u.raw.replace('\n', " / "));
         u.cmds.into_iter().find_map(|(c, _)| if let Cmd::Look(g) = c { Some(g) } else { None })
     } else {
@@ -1196,12 +639,12 @@ pub async fn run(args: &[String]) -> Result<()> {
     log.event(
         0,
         "session",
-        json!({"planner": spec.label(), "understand": crate::understand::MODEL, "coords": format!("{:?}", spec.coords), "whisper": whisper, "gpu": cfg!(feature = "gpu"),
+        json!({"planner": spec.label(), "understand": crate::agent::understand::MODEL, "coords": format!("{:?}", spec.coords), "whisper": whisper, "gpu": cfg!(feature = "gpu"),
                "live": live, "screen": [d.logical.0, d.logical.1], "end_silence_ms": END_SILENCE_MS, "version": env!("CARGO_PKG_VERSION")}),
     );
-    crate::settings::LIVE.store(live, Ordering::Relaxed);
-    crate::settings::init();
-    ui_send(crate::settings::snapshot());
+    crate::app::settings::LIVE.store(live, Ordering::Relaxed);
+    crate::app::settings::init();
+    ui_send(crate::app::settings::snapshot());
 
     let (tx, mut events) = unbounded_channel();
     let _ = TYPED.set(tx.clone());
@@ -1243,7 +686,7 @@ pub async fn run(args: &[String]) -> Result<()> {
     println!("default browser: {browser}");
     let memory = Memory::load()?;
     let wins = memory.episodes.iter().filter(|e| e.reward > 0.0).count();
-    println!("memory: {} past requests ({wins} worked) in {}", memory.episodes.len(), crate::memory::path().display());
+    println!("memory: {} past requests ({wins} worked) in {}", memory.episodes.len(), crate::agent::memory::path().display());
     let session = log.dir.file_name().map_or(String::new(), |n| n.to_string_lossy().to_string());
     let mut cx = Ctx {
         d: &d,
@@ -1347,7 +790,7 @@ pub async fn run(args: &[String]) -> Result<()> {
                 }
                 if talk.task.is_none() && talk.done.as_ref().is_none_or(|(t, _)| !same_text(t, &text)) {
                     let (c, t, b, l) = (client.clone(), text.clone(), cx.browser.clone(), cx.context());
-                    talk.task = Some((text.clone(), tokio::spawn(crate::understand::understand(c, t, b, l))));
+                    talk.task = Some((text.clone(), tokio::spawn(crate::agent::understand::understand(c, t, b, l))));
                 }
             }
             Event::Spoken { id, audio, ended } => {
@@ -1402,7 +845,7 @@ pub async fn run(args: &[String]) -> Result<()> {
                 let early = ready.is_some();
                 let u = match ready {
                     Some(u) => u,
-                    None => match crate::understand::understand(client.clone(), said.clone(), cx.browser.clone(), cx.context()).await {
+                    None => match crate::agent::understand::understand(client.clone(), said.clone(), cx.browser.clone(), cx.context()).await {
                         Ok(u) => u,
                         Err(e) => {
                             println!("  could not understand it: {e:#}");
@@ -1474,34 +917,9 @@ async fn run_cmds(cx: &mut Ctx<'_>, client: &Client, spec: &Spec, cmds: Vec<(Cmd
     (false, ("done", String::new()))
 }
 
-/// A command as a planner line, for memory and replay.
-fn step_line(cmd: &Cmd) -> String {
-    match cmd {
-        Cmd::Click { x, y, label, how } => {
-            let word = match how {
-                ClickKind::Left => "click",
-                ClickKind::Double => "double",
-                ClickKind::Right => "rightclick",
-            };
-            format!("{word} {x} {y} \"{label}\"")
-        }
-        Cmd::Drag { from, to } => format!("drag {} {} {} {}", from.0, from.1, to.0, to.1),
-        Cmd::Wait(ms) => format!("wait {ms}"),
-        Cmd::Type(t) => format!("type \"{t}\""),
-        Cmd::Press(k) => format!("press {k}"),
-        Cmd::Scroll(n) => format!("scroll {} {}", if *n > 0 { "down" } else { "up" }, n.abs()),
-        Cmd::Open(o) => format!("open \"{o}\""),
-        Cmd::Search(q) => format!("search \"{q}\""),
-        Cmd::Look(g) => format!("look \"{g}\""),
-        Cmd::Show(g) => format!("show \"{g}\""),
-        Cmd::Point { x, y, label } => format!("point {x} {y} \"{label}\""),
-        Cmd::Done(d) => format!("done \"{d}\""),
-    }
-}
-
 /// Same words, ignoring case and punctuation.
 fn same_text(a: &str, b: &str) -> bool {
-    crate::memory::words(a) == crate::memory::words(b)
+    crate::agent::memory::words(a) == crate::agent::memory::words(b)
 }
 
 /// The utterance in progress: its background understanding, the last finished one, and what ran early.
@@ -1528,7 +946,7 @@ fn joined(held: &Option<(String, Instant)>, heard: &str) -> String {
 /// for now) into direct commands, handing over to the screenshot agent at `look`.
 async fn handle(cx: &mut Ctx<'_>, client: &Client, spec: &Spec, said: &str, understood: Option<Understood>, t0: Instant) {
     (cx.steps, cx.turns, cx.request) = (Vec::new(), 0, said.to_string());
-    cx.live = crate::settings::LIVE.load(Ordering::Relaxed); // the panel can switch it
+    cx.live = crate::app::settings::LIVE.load(Ordering::Relaxed); // the panel can switch it
     cx.apply_check(false).await;
     if cx.d.in_corner() {
         println!("  mouse is in a corner (kill switch): move it away first");
@@ -1541,7 +959,7 @@ async fn handle(cx: &mut Ctx<'_>, client: &Client, spec: &Spec, said: &str, unde
     let u = match (&replay, understood) {
         (Some(_), _) => Understood::default(),
         (None, Some(u)) => u,
-        (None, None) => match crate::understand::understand(client.clone(), said.to_string(), cx.browser.clone(), cx.context()).await {
+        (None, None) => match crate::agent::understand::understand(client.clone(), said.to_string(), cx.browser.clone(), cx.context()).await {
             Ok(u) => {
                 cx.log.event(cx.req, "understood", json!({"text": said, "reply": u.raw, "wait_ms": t0.elapsed().as_millis() as u64}));
                 u
@@ -1605,7 +1023,7 @@ async fn handle(cx: &mut Ctx<'_>, client: &Client, spec: &Spec, said: &str, unde
         if how == "done" && route == "agent" {
             if let Ok((jpeg, _, _)) = screenshot(cx.d) {
                 let (client, request, summary) = (client.clone(), said.to_string(), summary.clone());
-                let h = tokio::spawn(async move { crate::verify::verify_done(&client, "jev", &request, &summary, &jpeg).await });
+                let h = tokio::spawn(async move { crate::agent::verify::verify_done(&client, "jev", &request, &summary, &jpeg).await });
                 cx.check = Some((id, said.to_string(), h));
             }
         }
@@ -1626,6 +1044,7 @@ async fn handle(cx: &mut Ctx<'_>, client: &Client, spec: &Spec, said: &str, unde
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::platform::Click as ClickKind;
 
     #[test]
     fn parses_planner_lines() {
@@ -1676,9 +1095,9 @@ mod tests {
         // A Linux desktop file id; Windows names apps by their Start menu shortcut.
         #[cfg(target_os = "linux")]
         assert!(matches!(open_target("google-chrome"), Some(Target::App(_))) || open_target("google chrome").is_none());
-        let u = crate::understand::parse("open \"https://www.youtube.com\"\nlook \"play lo-fi\"");
+        let u = crate::agent::understand::parse("open \"https://www.youtube.com\"\nlook \"play lo-fi\"");
         assert_eq!(u.cmds.len(), 2);
-        assert!(crate::understand::parse("wait").wait && crate::understand::parse("bad").feedback == Some(-1.0));
+        assert!(crate::agent::understand::parse("wait").wait && crate::agent::understand::parse("bad").feedback == Some(-1.0));
     }
 
     #[test]

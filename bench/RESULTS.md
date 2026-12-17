@@ -4,7 +4,7 @@ Machine: Arch Linux, GNOME 50.5 on Wayland, one 1920×1080 display at 100% scale
 
 ## Question 1: can Rust see and click on GNOME Wayland? Yes.
 
-Route: one combined RemoteDesktop + ScreenCast portal session (`ashpd` 0.14), frames over PipeWire (`pipewire` 0.10, shared memory, BGRx), input through the portal. Code: `src/portal.rs`, run with `cargo run --release -- portal`.
+Route: one combined RemoteDesktop + ScreenCast portal session (`ashpd` 0.14), frames over PipeWire (`pipewire` 0.10, shared memory, BGRx), input through the portal. Code: `src/platform/linux.rs`, run with `cargo run --release -- portal`.
 
 | Measure | Result |
 |---|---|

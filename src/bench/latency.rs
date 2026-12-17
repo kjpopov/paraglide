@@ -9,7 +9,7 @@ use silero_vad_crs::SileroVad;
 
 use crate::llm::{Client, Spec};
 
-use crate::stt::{wav_bytes, Local, RATE};
+use crate::voice::stt::{wav_bytes, Local, RATE};
 use crate::{ms, pct};
 const CHUNK: usize = 512; // Silero's 32 ms window at 16 kHz
 /// Measured in question 1: portal pointer call (0.4 ms) + move to visible on screen (5.1 ms).
@@ -151,7 +151,7 @@ fn wer(truth: &str, heard: &str) -> f64 {
 pub fn stt_bench(args: &[String]) -> Result<()> {
     let model = args.first().map_or("small", String::as_str);
     let mut clips = Vec::new();
-    let logs = crate::desktop::state_dir().join("logs");
+    let logs = crate::platform::state_dir().join("logs");
     for dir in std::fs::read_dir(&logs)?.flatten() {
         for f in std::fs::read_dir(dir.path())?.flatten() {
             let path = f.path();
@@ -177,7 +177,7 @@ pub fn stt_bench(args: &[String]) -> Result<()> {
         for (a, want) in clips.iter().zip(&reference) {
             let (got, dt) = l.transcribe(a)?;
             times.push(dt.as_millis());
-            let (g, w) = (crate::memory::words(&got), crate::memory::words(want));
+            let (g, w) = (crate::agent::memory::words(&got), crate::agent::memory::words(want));
             same += (g == w) as usize;
             if g != w && *name != variants[0].0 {
                 println!("  full:  {want}\n  {name}: {got}");

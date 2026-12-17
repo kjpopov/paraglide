@@ -9,7 +9,7 @@ use std::sync::{Mutex, OnceLock};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
-use crate::desktop::state_dir;
+use crate::platform::state_dir;
 
 /// Live (really clicks and types) or dry run, for this session.
 pub static LIVE: AtomicBool = AtomicBool::new(false);
@@ -64,7 +64,7 @@ fn set_push_to_talk() {
     PTT.store(on, Ordering::Relaxed);
     static WATCH: std::sync::Once = std::sync::Once::new();
     if on {
-        WATCH.call_once(|| crate::desktop::Desktop::watch_talk_key(&HELD));
+        WATCH.call_once(|| crate::platform::Desktop::watch_talk_key(&HELD));
     }
 }
 
@@ -89,7 +89,7 @@ pub fn apply(m: &Value) {
         let provider = m["provider"].as_str().unwrap_or("openrouter");
         let stored = if PROVIDERS.contains(&provider) { crate::llm::store_key(provider, k) } else { Err(anyhow::anyhow!("unknown provider {provider}")) };
         if let Err(e) = stored {
-            crate::run::ui_send(json!({"event": "settings_error", "error": format!("{e:#}")}));
+            crate::app::bridge::ui_send(json!({"event": "settings_error", "error": format!("{e:#}")}));
         }
     }
     {
@@ -112,7 +112,7 @@ pub fn apply(m: &Value) {
     set_push_to_talk();
     if let Some(live) = m["live"].as_bool() {
         LIVE.store(live, Ordering::Relaxed);
-        crate::run::ui_send(json!({"event": "mode", "live": live}));
+        crate::app::bridge::ui_send(json!({"event": "mode", "live": live}));
     }
-    crate::run::ui_send(snapshot());
+    crate::app::bridge::ui_send(snapshot());
 }
