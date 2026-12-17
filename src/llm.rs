@@ -183,6 +183,8 @@ impl Client {
         }
         // Speed over deliberation: switch thinking off where the vendor allows it.
         match spec.vendor.as_str() {
+            // gpt-oss can't switch thinking off: "low" is its least.
+            "groq" if spec.model.contains("gpt-oss") => body["reasoning_effort"] = json!("low"),
             "groq" => body["reasoning_effort"] = json!("none"),
             // Gemini 3.x on OpenRouter refuses "off"; ask for the least thinking it allows.
             "openrouter" if spec.model.contains("gemini") => body["reasoning"] = json!({"effort": "minimal"}),
