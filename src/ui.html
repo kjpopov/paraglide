@@ -286,9 +286,15 @@
   <form method="dialog" class="modal" id="setForm">
     <h2 id="setT">Settings</h2>
     <p id="setIntro">Changes apply right away.</p>
-    <label class="field"><span>OpenRouter API key</span>
-      <input type="password" id="kKey" autocomplete="off" spellcheck="false" placeholder="sk-or-v1-…">
-      <small id="kState">Kept in your system keyring, never in a file or a log.</small></label>
+    <div class="field"><span id="kLabel">API key</span>
+      <div style="display:flex;gap:8px">
+        <select id="kProv" aria-label="Provider" style="width:150px;flex:none">
+          <option value="openrouter">OpenRouter</option><option value="groq">Groq</option><option value="gemini">Gemini</option>
+          <option value="cerebras">Cerebras</option><option value="openai">OpenAI</option><option value="anthropic">Anthropic</option>
+        </select>
+        <input type="password" id="kKey" aria-labelledby="kLabel" autocomplete="off" spellcheck="false" placeholder="Paste the key">
+      </div>
+      <small id="kState">Kept in your system keyring, never in a file or a log.</small></div>
     <div class="field"><span>Mode</span>
       <div class="seg" role="radiogroup" aria-label="Mode"><label><input type="radio" name="mode" value="dry"> Dry run</label><label><input type="radio" name="mode" value="live"> Live</label></div>
       <small>Dry run shows what it would do. Live really clicks and types; it's for this session only.</small></div>
@@ -544,13 +550,16 @@ document.querySelectorAll('.talkKey').forEach((el) => { el.textContent = TALK_KE
 
 function showKeyState() {
   const k = $('kState'); if (!S.settings) return;
-  k.className = S.settings.has_key ? 'ok' : '';
-  k.textContent = S.settings.has_key ? 'A key is set. Paste a new one to replace it.' : 'Kept in your system keyring, never in a file or a log. Get one at openrouter.ai → Keys.';
+  const p = $('kProv'), name = p.options[p.selectedIndex].text, set = (S.settings.keys || {})[p.value];
+  const where = navigator.userAgent.includes('Windows') ? 'your Windows user settings' : 'your system keyring';
+  k.className = set ? 'ok' : '';
+  k.textContent = set ? `${name} key is set. Paste a new one to replace it.`
+    : `No ${name} key yet. It's kept in ${where}, never in a file or a log.` + (p.value === 'openrouter' ? ' Paraglide needs this one: get it at openrouter.ai → Keys.' : '');
 }
 function openSettings(first) {
   const st = S.settings || {};
   $('setIntro').textContent = first ? 'Paraglide needs an OpenRouter key to understand you. Paste it once and it is kept for next time.' : 'Changes apply right away.';
-  $('kKey').value = '';
+  $('kKey').value = ''; if (first) $('kProv').value = 'openrouter';
   document.querySelector(`input[name=mode][value=${S.live ? 'live' : 'dry'}]`).checked = true;
   $('kSpeak').checked = !!st.speak;
   $('kLang').value = st.language || 'en';
@@ -560,9 +569,10 @@ function openSettings(first) {
   $('settings').showModal();
   (first ? $('kKey') : $('setForm').querySelector('input[name=mode]:checked')).focus();
 }
+$('kProv').addEventListener('change', showKeyState);
 $('settings').addEventListener('close', () => {
   if ($('settings').returnValue !== 'save') return;
-  post({ type: 'settings', key: $('kKey').value.trim(), live: $('setForm').mode.value === 'live', speak: $('kSpeak').checked, language: $('kLang').value, countdown: Number($('kCount').value), push_to_talk: $('kPtt').checked });
+  post({ type: 'settings', key: $('kKey').value.trim(), live: $('setForm').mode.value === 'live', provider: $('kProv').value, speak: $('kSpeak').checked, language: $('kLang').value, countdown: Number($('kCount').value), push_to_talk: $('kPtt').checked });
   $('kKey').value = '';
 });
 

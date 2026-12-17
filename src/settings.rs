@@ -73,16 +73,22 @@ pub fn init() {
     set_push_to_talk();
 }
 
+/// Providers whose key the panel can take. OpenRouter is the one Paraglide needs by default.
+const PROVIDERS: [&str; 6] = ["openrouter", "groq", "gemini", "cerebras", "openai", "anthropic"];
+
 /// The panel's view of the settings.
 pub fn snapshot() -> Value {
-    json!({"event": "settings", "has_key": crate::llm::key("openrouter").is_ok(), "speak": speak(), "language": language(),
+    let keys: serde_json::Map<String, Value> = PROVIDERS.iter().map(|p| (p.to_string(), crate::llm::key(p).is_ok().into())).collect();
+    json!({"event": "settings", "has_key": keys["openrouter"], "keys": keys, "speak": speak(), "language": language(),
            "countdown": countdown(), "push_to_talk": PTT.load(Ordering::Relaxed), "live": LIVE.load(Ordering::Relaxed)})
 }
 
 /// Save from the panel: `{key?, live, speak, language}`.
 pub fn apply(m: &Value) {
     if let Some(k) = m["key"].as_str().map(str::trim).filter(|k| !k.is_empty()) {
-        if let Err(e) = crate::llm::store_key("openrouter", k) {
+        let provider = m["provider"].as_str().unwrap_or("openrouter");
+        let stored = if PROVIDERS.contains(&provider) { crate::llm::store_key(provider, k) } else { Err(anyhow::anyhow!("unknown provider {provider}")) };
+        if let Err(e) = stored {
             crate::run::ui_send(json!({"event": "settings_error", "error": format!("{e:#}")}));
         }
     }
