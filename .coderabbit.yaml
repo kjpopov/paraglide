@@ -1,0 +1,34 @@
+# yaml-language-server: $schema=https://coderabbit.ai/integrations/schema.v2.json
+# CodeRabbit reviews pull requests once the CodeRabbit GitHub App is installed on the repository.
+language: en-US
+reviews:
+  profile: chill
+  poem: false
+  high_level_summary: true
+  path_filters:
+    - "!Cargo.lock"
+    - "!bench/results/**"
+    - "!assets/**"
+  path_instructions:
+    - path: "src/agent/**"
+      instructions: |
+        Paraglide controls the mouse and keyboard from model output, and the screen is untrusted input.
+        Changes to the risk check, confirmation or kill switch need a test (see CONTRIBUTING.md).
+        Flag anything that lets a risky action run without asking.
+    - path: "src/llm.rs"
+      instructions: |
+        API keys must never be logged, written to a file or put on a command line.
+        Keys go only to the vendor's own endpoint.
+    - path: "src/app/**"
+      instructions: |
+        The web view must not load remote content. Messages from the page (IPC) are untrusted input.
+    - path: "site/install.*"
+      instructions: |
+        These scripts are piped into a shell. Flag anything that makes them run more than they download.
+    - path: "**"
+      instructions: |
+        Never commit .env, API keys, voice recordings, screenshots, session logs or memory.jsonl.
+        Speed is the point of the project: note changes that add latency before the first action.
+  auto_review:
+    enabled: true
+    drafts: false
