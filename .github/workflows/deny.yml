@@ -1,0 +1,66 @@
+name: cargo-deny
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  schedule:
+    # New RustSec advisories appear without code changes; check daily.
+    - cron: "17 5 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: deny-${{ github.workflow }}-${{ github.event_name }}-${{ github.ref }}
+  # Only superseded pull request runs are cancelled; scheduled and branch runs
+  # always finish. The event name keeps scheduled and push runs on main from
+  # queueing behind each other.
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  deny:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        checks: [advisories, bans licenses sources]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Check for dependency changes
+        id: deps
+        if: github.event_name == 'pull_request'
+        env:
+          BASE_REF: ${{ github.base_ref }}
+        run: |
+          if ! git diff --quiet "origin/$BASE_REF...HEAD" -- ':(glob)**/Cargo.toml' ':(glob)**/Cargo.lock'; then
+            echo "changed=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "changed=false" >> "$GITHUB_OUTPUT"
+          fi
+      # The action's image pins the cargo-deny binary, so the commit SHA pins
+      # the cargo-deny version too.
+      - name: cargo deny check ${{ matrix.checks }}
+        id: deny
+        # A freshly published advisory should not block pull requests that do
+        # not touch dependencies; it still fails scheduled and branch runs, and
+        # pull requests that change Cargo.toml or Cargo.lock.
+        continue-on-error: ${{ matrix.checks == 'advisories' && github.event_name == 'pull_request' && steps.deps.outputs.changed != 'true' }}
+        uses: EmbarkStudios/cargo-deny-action@bb119f768ea239e765aeaef5769558d4f21213aa # v2.1.5
+        with:
+          command: check ${{ matrix.checks }}
+      - name: Report non-blocking advisory failure
+        if: >-
+          ${{ !cancelled() && steps.deny.outcome == 'failure' && steps.deny.conclusion == 'success' }}
+        run: |
+          msg="cargo deny check advisories failed, but did not block this pull request because it changes no Cargo.toml or Cargo.lock. Fix the advisory in a separate PR."
+          echo "::warning title=cargo-deny advisories::$msg"
+          {
+            echo "### :warning: cargo-deny advisories (non-blocking)"
+            echo
+            echo "$msg"
+          } >> "$GITHUB_STEP_SUMMARY"
